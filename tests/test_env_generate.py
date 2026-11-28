@@ -15,6 +15,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 import env_generate  # noqa: E402
 import env_road_ribbon  # noqa: E402
 import env_schema  # noqa: E402
+import env_urban  # noqa: E402
+from env_diagnostics import DiagnosticError  # noqa: E402
 
 try:
     import mujoco
@@ -55,6 +57,43 @@ def same_points(a, b, tolerance=1e-5):
             return False
         remaining.remove(match)
     return not remaining
+
+
+class TerrainBelowRoadsTest(unittest.TestCase):
+    def recipe(self):
+        # The 20 m road tilts 30 degrees around its short axis. The lower end of
+        # its base is 10*sin(30 deg) below its origin at -3 m.
+        return env_schema.parse_recipe({
+            "schema": env_schema.RECIPE_SCHEMA, "size_m": {"east": 60, "north": 60},
+            "terrain": {"item": "asphalt-ground", "below_roads_m": 0.02},
+            "objects": [
+                {"id": "road", "item": "highway-three-lane-road",
+                 "params": {"length_m": 20}, "pose": {"x_m": 0, "y_m": 0, "z_m": -3, "roll_deg": 30}},
+                {"id": "grounded", "item": "traffic-cone", "pose": {"x_m": 20, "y_m": 0}},
+                {"id": "absolute", "item": "traffic-cone", "pose": {"x_m": -20, "y_m": 0, "z_m": 0}},
+            ],
+        }, EXAMPLES / "below-road.yaml", load("car-test-course").catalog)
+
+    def test_road_pose_and_terrain_match_across_exports(self):
+        recipe = self.recipe()
+        self.assertEqual([obj.pose.z_m for obj in recipe.objects], [-3.0, -8.02, 0.0])
+        root = ET.fromstring(env_generate.environment_mjcf(recipe))
+        ground = root.find("./worldbody/geom[@name='terrain']")
+        self.assertAlmostEqual(float(ground.get("pos").split()[2]) + float(ground.get("size").split()[2]), -8.02)
+        document, _ = read_glb(env_generate.environment_glb(recipe))
+        node = next(node for node in document["nodes"] if node["name"] == "terrain")
+        primitive = document["meshes"][node["mesh"]]["primitives"][0]
+        self.assertAlmostEqual(document["accessors"][primitive["attributes"]["POSITION"]]["max"][1], -8.02, places=5)
+        self.assertEqual(env_urban.terrain_samples(recipe.terrain)["pos_z"], -8.02)
+
+    def test_generation_rejects_terrain_overlapping_a_road_before_writing(self):
+        recipe = self.recipe()
+        broken = replace(recipe, terrain=replace(recipe.terrain, surface_z_m=-7.0))
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "generated"
+            with self.assertRaisesRegex(DiagnosticError, "below road road's lowest collider"):
+                env_generate.generate(broken, output)
+            self.assertFalse(output.exists())
 
 
 class GlbTest(unittest.TestCase):

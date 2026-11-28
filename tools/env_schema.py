@@ -142,6 +142,7 @@ class Recipe:
     terrain: Terrain
     objects: list[EnvObject] = field(default_factory=list)
     geo: dict | None = None
+    below_roads_m: float | None = None
 
 
 # --- Small checks ------------------------------------------------------------------
@@ -472,7 +473,7 @@ def resolve_placement(item: Item, given, path: str) -> tuple[dict, Shape]:
 def _terrain(value, path: str, catalog: Catalog, size_east: float, size_north: float,
              base_dir: Path | None = None) -> tuple[str, Terrain]:
     value = mapping(value, path)
-    only(value, {"item", "params"}, path)
+    only(value, {"item", "params", "below_roads_m"}, path)
     item = catalog.items.get(value.get("item"))
     terrains = sorted(key for key, entry in catalog.items.items() if entry.type.is_terrain)
     if item is None or not item.type.is_terrain:
@@ -609,6 +610,28 @@ def _on_surfaces(objects: list[EnvObject]) -> list[EnvObject]:
     return placed_objects
 
 
+def _is_road(obj: EnvObject) -> bool:
+    return obj.type in ("road_surface", "road_ribbon")
+
+
+def road_bottom(objects: list[EnvObject]) -> tuple[float, str] | None:
+    """Lowest world-space vertex of the road collision solids and its object ID."""
+    lowest = None
+    for road in filter(_is_road, objects):
+        if road.collision is not None:
+            raise fail(f"objects.{road.id}.params.collision", "unsupported_collision",
+                       "below_roads_m requires road collision solids defined by the Recipe")
+        pose = road.pose
+        up = env_types.rotation_matrix(pose.roll_deg, pose.pitch_deg, pose.yaw_deg)[2]
+        for solid in road.solids:
+            if not solid.collide:
+                continue
+            bottom = pose.z_m + min(up[0] * x + up[1] * y + up[2] * z for x, y, z in solid.corners())
+            if lowest is None or bottom < lowest[0]:
+                lowest = bottom, road.id
+    return lowest
+
+
 def parse_recipe(data: dict, path: Path, catalog: Catalog | None = None) -> Recipe:
     """Parse a Recipe; its catalog path resolves against the Recipe file unless given."""
     problems = Collector()
@@ -632,6 +655,11 @@ def parse_recipe(data: dict, path: Path, catalog: Catalog | None = None) -> Reci
                                     path.parent)
     problems.raise_if_errors()
     terrain_item, terrain = terrain_result
+    below_roads_m = None
+    if "below_roads_m" in data["terrain"]:
+        below_roads_m = _metres(data["terrain"]["below_roads_m"], "terrain.below_roads_m", positive=True)
+        if terrain.kind != "flat":
+            raise fail("terrain.below_roads_m", "invalid_terrain", "requires flat terrain")
     entries = data.get("objects", [])
     objects: list[EnvObject] = []
     seen: set[str] = set()
@@ -648,10 +676,17 @@ def parse_recipe(data: dict, path: Path, catalog: Catalog | None = None) -> Reci
         seen.add(obj.id)
         objects.append(obj)
     problems.raise_if_errors()
+    if below_roads_m is not None and (lowest := road_bottom(objects)) is not None:
+        # Round down so the exported ground retains the requested gap.
+        top = min(0.0, math.floor((lowest[0] - below_roads_m) * 1e6) / 1e6)
+        terrain = replace(terrain, surface_z_m=top)
+        objects = [replace(obj, pose=replace(obj.pose, z_m=round(obj.pose.z_m + top, 6)))
+                   if not _is_road(obj) and "z_m" not in entry["pose"] else obj
+                   for obj, entry in zip(objects, entries)]
     objects = _on_surfaces(objects)
     return Recipe(path=path, name=name, description=str(data.get("description", "")), catalog=catalog,
                   size_east_m=size_east, size_north_m=size_north, terrain_item=terrain_item, terrain=terrain,
-                  objects=objects, geo=geo)
+                  objects=objects, geo=geo, below_roads_m=below_roads_m)
 
 
 def load_recipe(path: Path) -> Recipe:

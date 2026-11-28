@@ -16,7 +16,7 @@ per solid, geom:<id>/<solid>. Solids that take no part in collision (paint,
 lamps) are geoms with contype and conaffinity 0 in group 2, which rays and
 contacts pass through. Solids of "surface" layer objects (roads) have contype
 2 and conaffinity 1: they collide with everything but one another. The terrain is the geom `terrain` (an hfield, or a slab
-whose top is z = 0 for flat ground).
+whose top is normally z = 0 for flat ground).
 
 environment_mjcf(validation=True) gives the world env_validate.py checks:
 objects become free bodies (MuJoCo does not collide bodies fixed to the world)
@@ -46,7 +46,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import env_schema  # noqa: E402
 import env_terrain  # noqa: E402
-from env_diagnostics import DiagnosticError  # noqa: E402
+from env_diagnostics import DiagnosticError, fail  # noqa: E402
 from env_road_ribbon import SIDE_COLOR, SIDE_PREFIX  # noqa: E402
 from env_types import Solid, rotation_matrix  # noqa: E402
 
@@ -201,7 +201,7 @@ _MESHES: dict = {}
 
 
 def terrain_mesh(terrain: env_terrain.Terrain):
-    """The ground: a grid for an hfield, a thin slab (top at z = 0) when flat.
+    """The ground: a grid for an hfield, a thin slab when flat.
     An hfield's mesh is made once per grid (the 3D preview asks on every edit)."""
     if terrain.kind == "hfield":
         memo = env_terrain.grid_memo(_MESHES, terrain.heights)
@@ -215,7 +215,7 @@ def terrain_mesh(terrain: env_terrain.Terrain):
 def _terrain_mesh(terrain: env_terrain.Terrain):
     if terrain.kind != "hfield":
         positions, normals, indices = _box_mesh(terrain.size_east_m, terrain.size_north_m, 0.02)
-        return [(x, y, z - 0.01) for x, y, z in positions], normals, indices
+        return [(x, y, z + terrain.surface_z_m - 0.01) for x, y, z in positions], normals, indices
     nrow, ncol, heights = terrain.nrow, terrain.ncol, terrain.heights
     half_e, half_n = terrain.grid_half_east, terrain.grid_half_north
     dx, dy = 2 * half_e / (ncol - 1), 2 * half_n / (nrow - 1)
@@ -689,7 +689,7 @@ def _terrain_geom(root: ET.Element, world: ET.Element, terrain: env_terrain.Terr
                                           "pos": _numbers((0, 0, low)),
                                           "rgba": rgba, "friction": friction})
             return
-    top = 0.0 if terrain.kind != "hfield" else max(h for row in terrain.heights for h in row)
+    top = terrain.surface_z_m if terrain.kind != "hfield" else max(h for row in terrain.heights for h in row)
     ET.SubElement(world, "geom", {
         "name": TERRAIN_GEOM, "type": "box", "rgba": rgba, "friction": friction,
         "size": _numbers((terrain.half_north, terrain.half_east, env_terrain.BASE_M / 2)),
@@ -867,6 +867,16 @@ def environment_mjcf(recipe: env_schema.Recipe, *, validation: bool = False, hfi
     """The MuJoCo world: the terrain and each object's solids (see the module
     doc). `hfield_file` is how the world names an Envsim terrain's hfield
     file (by default its absolute path)."""
+    if recipe.below_roads_m is not None:
+        lowest = env_schema.road_bottom(recipe.objects)
+        if lowest is None:
+            raise fail("terrain.below_roads_m", "missing_road", "no road collision solids to clear")
+        bottom, road_id = lowest
+        top = recipe.terrain.surface_z_m
+        if recipe.terrain.kind != "flat" or top >= bottom or bottom - top + 1e-9 < recipe.below_roads_m:
+            raise fail("terrain.below_roads_m", "road_terrain_overlap",
+                       f"ground top z={top:.9g} m must be at least {recipe.below_roads_m:g} m "
+                       f"below road {road_id}'s lowest collider z={bottom:.9g} m")
     root = ET.Element("mujoco", {"model": f"environment-{recipe.path.stem}"})
     ET.SubElement(root, "compiler", {"angle": "radian"})  # every rotation is written as a quaternion
     option = ET.SubElement(root, "option", {"gravity": "0 0 0" if validation else "0 0 -9.81"})
@@ -973,16 +983,16 @@ def manifest(recipe: env_schema.Recipe, files: dict[str, str] | None = None) -> 
 
 
 def generate(recipe: env_schema.Recipe, out_dir: Path) -> dict[str, Path]:
+    hfield_file = "environment-terrain.hf" if recipe.terrain.hfield else None
+    mjcf = environment_mjcf(recipe, hfield_file=hfield_file)
     out_dir.mkdir(parents=True, exist_ok=True)
     paths = {"glb": out_dir / "environment.glb", "mjcf": out_dir / "environment.xml", "manifest": out_dir / "environment.json"}
     paths["glb"].write_bytes(environment_glb(recipe))
-    hfield_file = None
     if recipe.terrain.hfield:  # the world loads Envsim's hfield file itself, copied beside it
         source = Path(recipe.terrain.hfield["path"])
-        paths["hfield"] = out_dir / "environment-terrain.hf"
+        paths["hfield"] = out_dir / hfield_file
         paths["hfield"].write_bytes(source.read_bytes())
-        hfield_file = paths["hfield"].name
-    paths["mjcf"].write_text(environment_mjcf(recipe, hfield_file=hfield_file), encoding="utf-8")
+    paths["mjcf"].write_text(mjcf, encoding="utf-8")
     files = {kind: {"path": paths[kind].name, "sha256": hashlib.sha256(paths[kind].read_bytes()).hexdigest()}
              for kind in ("glb", "mjcf")}
     paths["manifest"].write_text(json.dumps(manifest(recipe, files), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

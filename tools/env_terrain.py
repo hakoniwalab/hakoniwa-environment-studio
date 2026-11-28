@@ -23,7 +23,7 @@ from env_diagnostics import fail
 
 # Grid sizes accepted (cells per side), a sanity bound for the browser and MuJoCo.
 MAX_GRID = 1001
-# Thickness below z = 0 of the solid under the terrain (MuJoCo hfield base, flat slab).
+# Thickness of the solid under the terrain (MuJoCo hfield base, flat slab).
 BASE_M = 0.5
 
 
@@ -48,6 +48,7 @@ class Terrain:
     hfield: dict | None = None
     visual: Path | None = None
     visual_sha256: str | None = None
+    surface_z_m: float = 0.0  # flat ground only
 
     @property
     def half_east(self) -> float:
@@ -69,7 +70,7 @@ class Terrain:
         """The ground height under (x, y); bilinear between grid points; beyond
         the grid (an environment wider than an Envsim terrain) its edge continues."""
         if self.kind != "hfield":
-            return 0.0
+            return self.surface_z_m
         half_e, half_n = self.grid_half_east, self.grid_half_north
         x, y = min(max(x, -half_e), half_e), min(max(y, -half_n), half_n)
         col = (x + half_e) / (2 * half_e) * (self.ncol - 1)
@@ -88,7 +89,7 @@ class Terrain:
         cell's corners). An object set on it may float by the relief inside
         a cell, never reach into the ground."""
         if self.kind != "hfield":
-            return 0.0
+            return self.surface_z_m
         # The Studio resolves the whole Recipe on every edit, and usually one
         # object moved: remembered per grid (make_terrain gives the same one
         # while the terrain is unchanged) and outline.
@@ -142,6 +143,8 @@ class Terrain:
                 data["heights"] = [list(row) for row in self.heights]
         if self.visual_sha256:
             data["visual_sha256"] = self.visual_sha256
+        if self.kind == "flat" and self.surface_z_m:
+            data["surface_z_m"] = self.surface_z_m
         return data
 
 
