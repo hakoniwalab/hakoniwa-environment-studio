@@ -592,7 +592,8 @@ def _on_surfaces(objects: list[EnvObject]) -> list[EnvObject]:
         return objects
     placed_objects = []
     for obj in objects:
-        if obj.shape.layer == "surface" or obj.shape.surface != "ground":
+        # OpenDRIVE signal geometry has an explicit RoadManager base elevation.
+        if obj.shape.layer == "surface" or obj.shape.surface != "ground" or obj.params.get("signal_geometry"):
             placed_objects.append(obj)
             continue
         mine = [(outline, _box(outline)) for outline, _ in _solid_outlines(obj)]

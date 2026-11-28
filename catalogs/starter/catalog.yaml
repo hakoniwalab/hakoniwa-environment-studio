@@ -151,6 +151,11 @@ items:
     type: traffic_signal
     name: 信号機（OpenDRIVE）
 
+  - id: opendrive-dynamic-signal-collision
+    type: traffic_signal
+    name: 信号の衝突形状（OpenDRIVE）
+    params: {signal_geometry: true, signal_collision_only: true}
+
   # --- Town (looks: assets/*.glb, from build_town_assets.py) -------------------------
   - id: hakoniwa-stall
     type: food_stall

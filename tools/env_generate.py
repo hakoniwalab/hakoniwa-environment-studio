@@ -445,11 +445,12 @@ class _GlbBuilder:
         (or the given `primitives`, such as a visual asset's)."""
         if primitives is None:
             primitives = [self._primitive(to_gltf(mesh), color) for mesh, color in pieces]
-        self.gltf["meshes"].append({"name": name, "primitives": primitives})
-        self.gltf["nodes"].append({
-            "name": name, "mesh": len(self.gltf["meshes"]) - 1, "translation": list(translation),
-            "rotation": gltf_rotation(tilt[0], tilt[1], yaw_deg), "extras": extras,
-        })
+        node = {"name": name}
+        if primitives:  # A collision-only object keeps its named node without an empty mesh.
+            node["mesh"] = len(self.gltf["meshes"])
+            self.gltf["meshes"].append({"name": name, "primitives": primitives})
+        node.update(translation=list(translation), rotation=gltf_rotation(tilt[0], tilt[1], yaw_deg), extras=extras)
+        self.gltf["nodes"].append(node)
         if any(abs(value - 1.0) > 1e-12 for value in scale):
             self.gltf["nodes"][-1]["scale"] = list(scale)
         self.gltf["scenes"][0]["nodes"].append(len(self.gltf["nodes"]) - 1)

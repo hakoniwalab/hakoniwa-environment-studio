@@ -479,17 +479,38 @@ types:
     description: A sign plate on a pole, facing its y.
     id_prefix: sign
     params:
+      <<: &signal_geometry_params
+        signal_geometry: {kind: bool, label: OpenDRIVE の衝突形状, default: false, level: placement}
+        signal_width_m: {kind: length, label: 板の幅, default: 0.6, level: placement}
+        signal_height_m: {kind: length, label: 板の高さ, default: 0.6, level: placement}
+        signal_depth_m: {kind: length, label: 板の厚さ, default: 0.02, level: placement}
+        signal_pole_diameter_m: {kind: length, label: 支柱の直径, default: 0.06, level: placement}
+        signal_bottom_m: {kind: length, label: 路面から板の下端までの高さ, default: 1.6, level: placement}
+        signal_board_x_m: {kind: length, label: 板の中心 X, default: 0, level: placement}
+        signal_board_y_m: {kind: length, label: 板の中心 Y, default: 0, level: placement}
+        signal_board_z_m: {kind: length, label: 板の中心 Z, default: 1.9, level: placement}
+        signal_board_roll_deg: {kind: angle, label: 板のロール, default: 0, level: placement}
+        signal_board_pitch_deg: {kind: angle, label: 板のピッチ, default: 0, level: placement}
+        signal_board_yaw_deg: {kind: angle, label: 板のヨー, default: 0, level: placement}
       color: {kind: color, label: 板の色, default: "#c62828", level: placement}
       plate: {kind: enum, label: 板の形, values: [round, square], default: round, level: item}
       plate_m: {kind: length, label: 板の大きさ, default: 0.6, min: 0.2, max: 3, level: item}
       height_m: {kind: length, label: 高さ, default: 2.2, min: 1, max: 8, level: item,
                  description: Height of the plate's top.}
     shapes:
-      - {name: pole, primitive: cylinder, w: 0.06, d: 0.06, h: $height_m - $plate_m / 2, color: "#9aa0a6"}
+      - {name: pole, primitive: cylinder, w: 0.06, d: 0.06, h: $height_m - $plate_m / 2, color: "#9aa0a6",
+         collide: not $signal_geometry}
       - {name: plate, primitive: cylinder, w: $plate_m, d: $plate_m, h: 0.02, y: 0.04, z: $height_m - $plate_m / 2,
-         roll: 90, when: $plate == "round"}
+         roll: 90, when: $plate == "round", collide: not $signal_geometry}
       - {name: plate-square, primitive: box, w: $plate_m, d: 0.02, h: $plate_m, y: 0.04, z: $height_m - $plate_m / 2,
-         when: $plate == "square"}
+         when: $plate == "square", collide: not $signal_geometry}
+      - &signal_board {name: signal-board-collider, primitive: box, w: $signal_width_m, d: $signal_depth_m,
+         h: $signal_height_m, x: $signal_board_x_m, y: $signal_board_y_m, z: $signal_board_z_m,
+         roll: $signal_board_roll_deg, pitch: $signal_board_pitch_deg, yaw: $signal_board_yaw_deg,
+         when: $signal_geometry, visible: false}
+      - &signal_pole {name: signal-pole-collider, primitive: cylinder, w: $signal_pole_diameter_m,
+         d: $signal_pole_diameter_m, h: $signal_bottom_m,
+         when: $signal_geometry and $signal_bottom_m > 0, visible: false}
 
   # A pole and a housing with three lamps facing +y (lamps are looks only).
   - id: traffic_signal
@@ -498,15 +519,21 @@ types:
     description: A traffic signal (appearance and collision only; its lamps are not controlled here).
     id_prefix: signal
     params:
+      <<: *signal_geometry_params
+      signal_collision_only: {kind: bool, label: 衝突形状のみ, default: false, level: item}
       color: {kind: color, label: 本体の色, default: "#3a3d42", level: placement}
       height_m: {kind: length, label: 高さ, default: 3.0, min: 1.5, max: 10, level: item,
                  description: Height of the housing's top.}
     shapes:
-      - {name: pole, primitive: cylinder, w: 0.12, d: 0.12, h: $height_m - 0.9, color: "#9aa0a6"}
-      - {name: housing, primitive: box, w: 0.35, d: 0.25, h: 0.9, z: $height_m - 0.45}
+      - {name: pole, primitive: cylinder, w: 0.12, d: 0.12, h: $height_m - 0.9, color: "#9aa0a6",
+         when: not $signal_collision_only, collide: not $signal_geometry}
+      - {name: housing, primitive: box, w: 0.35, d: 0.25, h: 0.9, z: $height_m - 0.45,
+         when: not $signal_collision_only, collide: not $signal_geometry}
       - {name: lamp-red, primitive: cylinder, w: 0.2, d: 0.2, h: 0.02, y: 0.135, z: $height_m - 0.18, roll: 90,
-         color: "#e53935", collide: false}
+         color: "#e53935", collide: false, when: not $signal_collision_only}
       - {name: lamp-yellow, primitive: cylinder, w: 0.2, d: 0.2, h: 0.02, y: 0.135, z: $height_m - 0.45, roll: 90,
-         color: "#fbc02d", collide: false}
+         color: "#fbc02d", collide: false, when: not $signal_collision_only}
       - {name: lamp-green, primitive: cylinder, w: 0.2, d: 0.2, h: 0.02, y: 0.135, z: $height_m - 0.72, roll: 90,
-         color: "#43a047", collide: false}
+         color: "#43a047", collide: false, when: not $signal_collision_only}
+      - *signal_board
+      - *signal_pole
