@@ -250,15 +250,19 @@ def terrain_json(body: object) -> dict:
 IMPORT_MAX_DEPTH = 4
 IMPORT_MAX_YAML_FILES = 500
 IMPORT_FILE_KEYS = {"visual", "collision", "dem", "heightmap", "texture", "model"}
+# Where a Workspace sibling keeps its Environment Recipes, in order of preference.
+IMPORT_ENVIRONMENT_DIRS = (Path("environments"), Path("assets") / "environments")
 
 
 def _import_repository(name: str) -> tuple[Path, Path]:
-    """Resolve a direct Workspace child and its environments/ directory."""
+    """Resolve a direct Workspace child and its environments directory: environments/ or
+    assets/environments/ (hakoniwa-scenario-pro keeps its Recipes there since 2026-11)."""
     if not ID_PATTERN.match(name):
         raise StudioError("取り込み元の名前が正しくありません", HTTPStatus.BAD_REQUEST)
     repository = (WORKSPACE_ROOT / name).resolve()
     workspace = WORKSPACE_ROOT.resolve()
-    environments = (repository / "environments").resolve()
+    environments = next(((repository / place).resolve() for place in IMPORT_ENVIRONMENT_DIRS
+                         if (repository / place).is_dir()), (repository / "environments").resolve())
     if (repository == ROOT.resolve() or not repository.is_dir()
             or not repository.is_relative_to(workspace)
             or repository.parent != workspace or not environments.is_dir()
