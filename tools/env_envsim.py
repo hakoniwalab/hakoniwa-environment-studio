@@ -50,14 +50,21 @@ def _on_path(directory: Path) -> None:
         sys.path.insert(0, str(directory))
 
 
+def geodesy():
+    """Envsim's geodetic conversion and projection definitions."""
+    _on_path(root() / "src/city_pipeline")
+    import geodesy as module
+
+    return module
+
+
 def pipeline():
     """(geodesy, gml_lod1_extract, road_terrain_probe): Envsim's CityGML readers."""
-    _on_path(root() / "src/city_pipeline")
-    import geodesy
+    conversion = geodesy()
     import gml_lod1_extract
     import road_terrain_probe
 
-    return geodesy, gml_lod1_extract, road_terrain_probe
+    return conversion, gml_lod1_extract, road_terrain_probe
 
 
 def osm2citygml():

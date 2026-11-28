@@ -46,6 +46,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import struct
 import subprocess
@@ -55,6 +56,7 @@ from xml.etree import ElementTree as ET
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import env_colliders  # noqa: E402
+import env_envsim  # noqa: E402
 import env_generate  # noqa: E402
 import env_schema  # noqa: E402
 import env_version  # noqa: E402
@@ -164,6 +166,33 @@ def _write_job_info(staging: Path, title: str, source: dict) -> None:
     }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
+def horizontal_projection(geo: dict) -> dict | None:
+    """Read the projection declared by a georeferenced Recipe."""
+    definition = geo.get("projection", "").strip()
+    if re.match(r"^\+proj=\S+", definition):
+        return {"type": "proj4", "definition": definition}
+    match = re.fullmatch(r"hakoniwa-envsim local ENU about the origin \(EPSG:(\d+)\)", definition)
+    if match:
+        geodesy = env_envsim.geodesy()
+        epsg = int(match[1])
+        if epsg in geodesy.SUPPORTED_CRS:
+            return geodesy.local_enu_projection(epsg)
+    return None
+
+
+def road_projection(recipe_path: Path) -> dict | None:
+    """Read the independent OpenDRIVE projection from the composition sidecar."""
+    sidecar = recipe_path.with_suffix(".roads.json")
+    if not sidecar.is_file():
+        return None
+    data = json.loads(sidecar.read_text(encoding="utf-8"))
+    geo = data["geo"]
+    transform = data["opendrive_import"]["source_to_environment"]
+    if geo.get("provider") == "OpenDRIVE" and (projection := horizontal_projection(geo)):
+        return {**projection, "source_to_environment": transform}
+    return None
+
+
 def export(recipe_path: Path, job: Path | None = None) -> dict:
     """Write a saved Recipe as a City World job (the format of
     hakoniwa-urban-mobility's schemas/city-world-job.yaml); returns what was
@@ -229,6 +258,12 @@ def export(recipe_path: Path, job: Path | None = None) -> dict:
                          "recipe": str(recipe_path), "name": recipe.name,
                          "fingerprint": env_generate.fingerprint(recipe)},
         }
+        if origin:
+            frame = receipt["coordinate_frame"]
+            if projection := horizontal_projection(recipe.geo):
+                frame["horizontal_projection"] = projection
+            if roads := road_projection(recipe_path):
+                frame["road_projection"] = roads
         (world_dir / "city-world-receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n",
                                                            encoding="utf-8")
         _write_job_info(staging, recipe.name, {"kind": "recipe", "path": str(recipe_path)})

@@ -86,6 +86,7 @@ class UrbanExportTest(unittest.TestCase):
                      "viewer/city-world-colliders-receipt.json", "viewer/city-world.glb"):
             self.assertTrue((job / part).is_file(), part)
         self.assertEqual((receipt["kind"], receipt["coordinate_frame"]["origin"]["latitude"]), ("plain", 0.0))
+        self.assertNotIn("horizontal_projection", receipt["coordinate_frame"])
         self.assertEqual(receipt["coordinate_frame"]["coordinate_systems"],
                          {"mjcf": "X=North,Y=-East,Z=Up", "glb": "X=East,Y=Up,Z=-North"})
         self.assertEqual(receipt["coordinate_frame"]["half_extent_m"], {"north_south": 20.0, "east_west": 15.0})
@@ -177,6 +178,17 @@ class CityWorldExportTest(unittest.TestCase):
         (self.build.parent / "viewer/city-world-colliders.glb").write_bytes(b"glTF")
         self.exports = self.dir / "urban-studio-cities"
 
+    def test_the_envsim_projection_is_preserved_byte_for_byte(self):
+        source = self.build / "world/city-world-receipt.json"
+        data = json.loads(source.read_text(encoding="utf-8"))
+        data["coordinate_frame"] = {"horizontal_projection": {
+            "type": "local_enu", "source_crs": "EPSG:6697",
+            "semi_major_m": 6378137.0, "inverse_flattening": 298.257222101,
+        }}
+        source.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        result = env_urban.export_city_world(self.build, self.exports)
+        self.assertEqual(Path(result["receipt"]).read_bytes(), source.read_bytes())
+
     def test_a_city_world_is_written_as_a_small_job_and_removed(self):
         result = env_urban.export_city_world(self.build, self.exports, title="札幌")
         job = self.exports / "sapporo"
@@ -231,9 +243,23 @@ class UrbanExportOfACityWorldTest(unittest.TestCase):
             recipe_path = root / "recipes/city.yaml"
             recipe, _report = env_citygml.convert_build(build, recipe_path=recipe_path, catalog=passthrough.fixtures.CATALOG)
             env_citygml.write_recipe(recipe, recipe_path)
+            definition = "+proj=tmerc +lat_0=35.689245 +lon_0=139.690808 +ellps=GRS80 +units=m"
+            placement = {"east_m": 0, "north_m": 0, "yaw_deg": 0}
+            recipe_path.with_suffix(".roads.json").write_text(json.dumps({
+                "geo": {"provider": "OpenDRIVE", "projection": definition},
+                "opendrive_import": {"source_to_environment": placement},
+            }), encoding="utf-8")
             result = env_urban.export(recipe_path, root / "urban/city")
             receipt = json.loads(Path(result["receipt"]).read_text(encoding="utf-8"))
             self.assertEqual(receipt["kind"], "city")
+            frame = receipt["coordinate_frame"]
+            self.assertEqual(frame["horizontal_projection"], {
+                "type": "local_enu", "source_crs": "EPSG:4326",
+                "semi_major_m": 6378137.0, "inverse_flattening": 298.257223563,
+            })
+            self.assertEqual(frame["road_projection"], {
+                "type": "proj4", "definition": definition, "source_to_environment": placement,
+            })
             envsim_model, envsim_data = compiled(path=build / "world/city-world.xml")
             urban_model, urban_data = compiled(path=Path(receipt["mjcf"]["path"]))
             ours = {name.split("/", 1)[-1]: index for name, index in geoms(urban_model).items()}
