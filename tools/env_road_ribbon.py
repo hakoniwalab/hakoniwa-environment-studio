@@ -14,6 +14,8 @@ HEIGHT_SCHEMA = "hakoniwa.road-ribbon/v2"
 MAX_SECTIONS = 20_000
 SIDE_COLOR = "#2f3134"
 SIDE_PREFIX = "ribbon-side-"
+RAISED_MARK_PREFIX = "mark-collider-"
+RAISED_MARK_VISUAL_PREFIX = "mark-relief-"
 FACES = ((0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1),
          (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0))
 MARK_COLORS = {"standard": "#f4f4f4", "white": "#f4f4f4", "yellow": "#f1c232",
@@ -101,6 +103,9 @@ def load(path: Path, *, thickness_m: float, color: str, line_color: str, frictio
     if not isinstance(markings, list) or any(not _valid_marking(value, count) for value in markings):
         raise fail("params.ribbon_file.markings", "wrong_type",
                    "marking segments with valid boundary, range, color and lines are required", actual=markings)
+    raised_markings = data.get("raised_markings", [])
+    if not isinstance(raised_markings, list):
+        raise fail("params.ribbon_file.raised_markings", "wrong_type", "expected a list", actual=raised_markings)
     lanes = data.get("lanes", [])
     if not isinstance(lanes, list) or any(not _valid_lane(value, count) for value in lanes):
         raise fail("params.ribbon_file.lanes", "wrong_type", "lane spans and kinds are required", actual=lanes)
@@ -148,7 +153,7 @@ def load(path: Path, *, thickness_m: float, color: str, line_color: str, frictio
                     solids.append(_solid(f"lane-{lane['id']}-{interval}", vertices, faces, LANE_COLORS[lane["kind"]],
                                          collide=False, visible=True))
             else:
-                lane_top = tuple(_add(point, (0, 0, 0), 0.0005) for point in lane_top)
+                lane_top = tuple(_add(point, (0, 0, 0), 0.0 if raised_markings else 0.0005) for point in lane_top)
                 lane_bottom = tuple((x, y, z - 0.0004) for x, y, z in lane_top)
                 solids.append(_solid(f"lane-{lane['id']}-{interval}", lane_top + lane_bottom, FACES,
                                      LANE_COLORS[lane["kind"]], collide=False, visible=True))
@@ -185,6 +190,8 @@ def load(path: Path, *, thickness_m: float, color: str, line_color: str, frictio
                 bottom = tuple((x, y, z - 0.002) for x, y, z in top_mark)
                 solids.append(_solid(f"mark-{boundary}-{line_index}-{interval}", top_mark + bottom, FACES,
                                      MARK_COLORS[marking["color"]], collide=False, visible=True))
+    for index, marking in enumerate(raised_markings):
+        solids.extend(_raised_mark_solids(marking, index, thickness_m))
     if not solids:
         raise fail("params.ribbon_file.sections", "out_of_range", "road ribbon has no surface")
     vertices = [point for solid in solids for point in solid.vertices]
@@ -193,6 +200,40 @@ def load(path: Path, *, thickness_m: float, color: str, line_color: str, frictio
                  envelope={"primitive": "box", "width_m": max(xs) - min(xs), "depth_m": max(ys) - min(ys)},
                  bottom_m=min(zs), height_m=max(zs), surface="ground", snap=False,
                  friction=friction, layer="surface", locked=True)
+
+
+def _raised_mark_solids(marking, index, thickness_m):
+    path = f"params.ribbon_file.raised_markings[{index}]"
+    if (not isinstance(marking, dict) or not isinstance(marking.get("color"), str)
+            or marking["color"] not in MARK_COLORS
+            or type(marking.get("height_m")) not in (int, float)
+            or not math.isfinite(marking["height_m"]) or marking["height_m"] <= 0
+            or not isinstance(marking.get("sections"), list) or len(marking["sections"]) < 2):
+        raise fail(path, "wrong_type", "expected a positive height, a color and two or more cross-sections",
+                   actual=marking)
+    sections = []
+    for i, pair in enumerate(marking["sections"]):
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise fail(f"{path}.sections[{i}]", "wrong_type", "expected a left and right point", actual=pair)
+        sections.append(tuple(_point(point, f"{path}.sections[{i}]") for point in pair))
+    height = marking["height_m"]
+    color = MARK_COLORS[marking["color"]]
+    for i, (first, second) in enumerate(zip(sections, sections[1:])):
+        if first[0] == first[1] and second[0] == second[1]:
+            continue
+        base = (*first, *reversed(second))
+        top = tuple((x, y, z + height) for x, y, z in base)
+        # Embed the collider in the road so curvature and mesh rounding cannot leave a gap.
+        bottom = tuple((x, y, z - min(thickness_m, 0.01)) for x, y, z in base)
+        vertices, faces = _nondegenerate_faces(top + bottom, FACES)
+        yield _solid(f"{RAISED_MARK_PREFIX}{index}-{i}", vertices, faces, color, collide=True, visible=False)
+        exposed = [FACES[j] for j in (0, 3, 5)]
+        if i == 0:
+            exposed.append(FACES[2])
+        if i == len(sections) - 2:
+            exposed.append(FACES[4])
+        vertices, faces = _nondegenerate_faces(top + base, exposed)
+        yield _solid(f"{RAISED_MARK_VISUAL_PREFIX}{index}-{i}", vertices, faces, color, collide=False, visible=True)
 
 
 def _below(point, axis, thickness):
