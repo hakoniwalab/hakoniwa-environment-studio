@@ -47,7 +47,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import env_schema  # noqa: E402
 import env_terrain  # noqa: E402
 from env_diagnostics import DiagnosticError, fail  # noqa: E402
-from env_road_ribbon import SIDE_COLOR, SIDE_PREFIX  # noqa: E402
+from env_road_ribbon import RAISED_MARK_VISUAL_PREFIX, SIDE_COLOR, SIDE_PREFIX  # noqa: E402
 from env_types import Solid, rotation_matrix  # noqa: E402
 
 GENERATOR_VERSION = "4"
@@ -542,7 +542,7 @@ def ribbon_top_pieces(solids, *, min_up: float = 0.1) -> list:
         if not solid.visible:
             continue
         positions, normals, indices = solid_mesh(solid)
-        side = solid.name.startswith(SIDE_PREFIX)
+        side = solid.name.startswith((SIDE_PREFIX, RAISED_MARK_VISUAL_PREFIX))
         decal = 1 if solid.name.startswith("lane-") else 2 if solid.name.startswith("mark-") else 0
         key = f"{solid.color}@{decal}" if decal else solid.color
         out_positions, out_normals, out_indices, index_of = merged.setdefault(key, ([], [], [], {}))
