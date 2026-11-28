@@ -10,7 +10,10 @@ from env_diagnostics import fail
 from env_types import Shape, Solid
 
 SCHEMA = "hakoniwa.road-ribbon/v1"
+HEIGHT_SCHEMA = "hakoniwa.road-ribbon/v2"
 MAX_SECTIONS = 20_000
+SIDE_COLOR = "#2f3134"
+SIDE_PREFIX = "ribbon-side-"
 FACES = ((0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1),
          (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0))
 MARK_COLORS = {"standard": "#f4f4f4", "white": "#f4f4f4", "yellow": "#f1c232",
@@ -36,9 +39,11 @@ def load(path: Path, *, thickness_m: float, color: str, line_color: str, frictio
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise fail("params.ribbon_file", "unknown_reference", f"cannot read road ribbon: {exc}", actual=str(path)) from exc
-    if not isinstance(data, dict) or data.get("schema") != SCHEMA:
-        raise fail("params.ribbon_file", "wrong_schema", "wrong road ribbon schema", expected=SCHEMA,
+    if not isinstance(data, dict) or data.get("schema") not in (SCHEMA, HEIGHT_SCHEMA):
+        raise fail("params.ribbon_file", "wrong_schema", "wrong road ribbon schema", expected=[SCHEMA, HEIGHT_SCHEMA],
                    actual=data.get("schema") if isinstance(data, dict) else data)
+    has_height = data["schema"] == HEIGHT_SCHEMA
+    max_points = 64 if has_height else 32
     raw_sections = data.get("sections")
     if not isinstance(raw_sections, list) or not 2 <= len(raw_sections) <= MAX_SECTIONS:
         raise fail("params.ribbon_file.sections", "out_of_range", "needs 2..20000 cross-sections",
@@ -47,8 +52,13 @@ def load(path: Path, *, thickness_m: float, color: str, line_color: str, frictio
     # "collider": false marks a section for drawing only (a dashed line's end): the road's
     # collision pieces span it, the lane faces and lines are cut at it. The ends always collide.
     shape_sections = []
+    zero_widths = []
+    height_axes = []
+    section_keys = {"s_m", "points_m", "collider"}
+    if has_height:
+        section_keys.update(("zero_width_lanes", "height_axis"))
     for index, entry in enumerate(raw_sections):
-        if not isinstance(entry, dict) or not {"s_m", "points_m"} <= set(entry) <= {"s_m", "points_m", "collider"} \
+        if not isinstance(entry, dict) or not {"s_m", "points_m"} <= set(entry) <= section_keys \
                 or entry.get("collider", False) is not False:
             raise fail(f"params.ribbon_file.sections[{index}]", "wrong_type",
                        "a section must contain s_m and points_m, and may say collider: false", actual=entry)
@@ -59,13 +69,25 @@ def load(path: Path, *, thickness_m: float, color: str, line_color: str, frictio
             raise fail(f"params.ribbon_file.sections[{index}].s_m", "out_of_range",
                        "section distance must increase", expected=f"> {previous_s}", actual=s)
         points = entry["points_m"]
-        if not isinstance(points, list) or not 2 <= len(points) <= 32:
+        if not isinstance(points, list) or not 2 <= len(points) <= max_points:
             raise fail(f"params.ribbon_file.sections[{index}].points_m", "out_of_range",
-                       "needs 2..32 boundary points", actual=points)
+                       f"needs 2..{max_points} boundary points", actual=points)
         count = len(points) if count is None else count
         if len(points) != count:
             raise fail(f"params.ribbon_file.sections[{index}].points_m", "wrong_type",
                        "every section must have the same boundary count", expected=count, actual=len(points))
+        if has_height:
+            collapsed = entry.get("zero_width_lanes", [])
+            if not isinstance(collapsed, list) or any(type(lane_id) is not int for lane_id in collapsed):
+                raise fail(f"params.ribbon_file.sections[{index}].zero_width_lanes", "wrong_type",
+                           "expected a list of lane IDs", actual=collapsed)
+            zero_widths.append(set(collapsed))
+            axis_path = f"params.ribbon_file.sections[{index}].height_axis"
+            axis = _point(entry.get("height_axis", [0, 0, 1]), axis_path)
+            length = math.hypot(*axis)
+            if abs(length - 1) > 1e-6:
+                raise fail(axis_path, "out_of_range", "height axis must have unit length", actual=axis)
+            height_axes.append(tuple(value / length for value in axis))
         sections.append((float(s), tuple(_point(point, f"sections[{index}].points_m") for point in points)))
         previous_s = float(s)
     markings = data.get("markings", ["none"] * count)
@@ -82,6 +104,15 @@ def load(path: Path, *, thickness_m: float, color: str, line_color: str, frictio
     lanes = data.get("lanes", [])
     if not isinstance(lanes, list) or any(not _valid_lane(value, count) for value in lanes):
         raise fail("params.ribbon_file.lanes", "wrong_type", "lane spans and kinds are required", actual=lanes)
+    if has_height and (2 * len(lanes) != count or
+                       any((lane["left_boundary"], lane["right_boundary"]) != (2 * i, 2 * i + 1)
+                           for i, lane in enumerate(lanes))):
+        raise fail("params.ribbon_file.lanes", "wrong_type",
+                   "v2 needs one left/right point pair per lane in cross-section order", actual=lanes)
+    if has_height:
+        lane_ids = {lane["id"] for lane in lanes}
+        if any(ids - lane_ids for ids in zero_widths):
+            raise fail("params.ribbon_file.sections", "unknown_reference", "zero_width_lanes contains an unknown lane")
 
     # Lane faces covering the whole width hide the slab's top: drawing both, 0.5 mm apart,
     # flickered (z-fighting) when seen from afar. The slab still collides; it is just not drawn.
@@ -92,20 +123,35 @@ def load(path: Path, *, thickness_m: float, color: str, line_color: str, frictio
 
     solids = []
     for interval, (a, b) in enumerate(zip(shape_sections, shape_sections[1:]), 1):
-        # One convex column across the whole road. Adjacent columns reuse the
-        # exact same top vertices from `sections`.
         first, second = sections[a][1], sections[b][1]
-        top = (first[0], first[-1], second[-1], second[0])
-        vertices = top + tuple((x, y, z - thickness_m) for x, y, z in top)
-        solids.append(_solid(f"slab-{interval}", vertices, FACES, color, collide=True, visible=slab_visible))
+        if has_height:
+            active = _active_lanes(first, second, lanes, zero_widths[a] & zero_widths[b])
+            solids.extend(_lane_columns(first, second, height_axes[a], height_axes[b], active, interval, thickness_m))
+        else:
+            # One convex column across the whole road, using shared top vertices.
+            top = (first[0], first[-1], second[-1], second[0])
+            vertices = top + tuple((x, y, z - thickness_m) for x, y, z in top)
+            solids.append(_solid(f"slab-{interval}", vertices, FACES, color, collide=True, visible=slab_visible))
     for interval, ((s0, first), (s1, second)) in enumerate(zip(sections, sections[1:]), 1):
-        for lane in lanes:
+        active = lanes
+        if has_height:
+            active = _active_lanes(first, second, lanes, zero_widths[interval - 1] & zero_widths[interval])
+            if active:
+                solids.extend(_height_sides(first, second, height_axes[interval - 1], height_axes[interval],
+                                            active, interval, thickness_m))
+        for lane in active:
             left, right = lane["left_boundary"], lane["right_boundary"]
-            lane_top = tuple(_add(point, (0, 0, 0), 0.0005) for point in
-                             (first[left], first[right], second[right], second[left]))
-            lane_bottom = tuple((x, y, z - 0.0004) for x, y, z in lane_top)
-            solids.append(_solid(f"lane-{lane['id']}-{interval}", lane_top + lane_bottom, FACES,
-                                 LANE_COLORS[lane["kind"]], collide=False, visible=True))
+            lane_top = (first[left], first[right], second[right], second[left])
+            if has_height:
+                vertices, faces = _nondegenerate_faces(lane_top, (FACES[0],))
+                if faces:
+                    solids.append(_solid(f"lane-{lane['id']}-{interval}", vertices, faces, LANE_COLORS[lane["kind"]],
+                                         collide=False, visible=True))
+            else:
+                lane_top = tuple(_add(point, (0, 0, 0), 0.0005) for point in lane_top)
+                lane_bottom = tuple((x, y, z - 0.0004) for x, y, z in lane_top)
+                solids.append(_solid(f"lane-{lane['id']}-{interval}", lane_top + lane_bottom, FACES,
+                                     LANE_COLORS[lane["kind"]], collide=False, visible=True))
         middle_s = (s0 + s1) / 2
         for marking in markings:
             if not marking["start_s_m"] <= middle_s < marking["end_s_m"]:
@@ -116,10 +162,20 @@ def load(path: Path, *, thickness_m: float, color: str, line_color: str, frictio
                 phase = middle_s - marking["start_s_m"] - line["s_offset_m"]
                 if line["pattern"] == "dashed" and period > 0 and phase % period >= line["length_m"]:
                     continue
-                p0, p1 = (_offset(first, boundary, line["t_offset_m"]),
-                          _offset(second, boundary, line["t_offset_m"]))
-                q0 = _across(first, boundary, line["width_m"] / 2)
-                q1 = _across(second, boundary, line["width_m"] / 2)
+                mark_first, mark_second, mark_index = first, second, boundary
+                if has_height:
+                    # Follow the marking's own lane, even at a height discontinuity.
+                    pair = boundary - boundary % 2
+                    mark_first, mark_second, mark_index = first[pair:pair + 2], second[pair:pair + 2], boundary - pair
+                    lane_id = lanes[pair // 2]["id"]
+                    if lane_id in zero_widths[interval - 1]:
+                        mark_first = (first[boundary],) * 2
+                    if lane_id in zero_widths[interval]:
+                        mark_second = (second[boundary],) * 2
+                p0, p1 = (_offset(mark_first, mark_index, line["t_offset_m"]),
+                          _offset(mark_second, mark_index, line["t_offset_m"]))
+                q0 = _across(mark_first, mark_index, line["width_m"] / 2)
+                q1 = _across(mark_second, mark_index, line["width_m"] / 2)
                 # A flat stripe line_width wide, 3 mm above the road, ordered like the lane faces
                 # (start-left, start-right, end-right, end-left; +q points to the right) so its top
                 # faces up. It used to be four points on one side lifted +-3 mm: a vertical sliver.
@@ -129,12 +185,87 @@ def load(path: Path, *, thickness_m: float, color: str, line_color: str, frictio
                 bottom = tuple((x, y, z - 0.002) for x, y, z in top_mark)
                 solids.append(_solid(f"mark-{boundary}-{line_index}-{interval}", top_mark + bottom, FACES,
                                      MARK_COLORS[marking["color"]], collide=False, visible=True))
+    if not solids:
+        raise fail("params.ribbon_file.sections", "out_of_range", "road ribbon has no surface")
     vertices = [point for solid in solids for point in solid.vertices]
     xs, ys, zs = zip(*vertices)
     return Shape(solids=tuple(solids),
                  envelope={"primitive": "box", "width_m": max(xs) - min(xs), "depth_m": max(ys) - min(ys)},
                  bottom_m=min(zs), height_m=max(zs), surface="ground", snap=False,
                  friction=friction, layer="surface", locked=True)
+
+
+def _below(point, axis, thickness):
+    return tuple(value - direction * thickness for value, direction in zip(point, axis))
+
+
+def _height_difference(a, b, axis):
+    return sum((x - y) * direction for x, y, direction in zip(a, b, axis))
+
+
+def _active_lanes(first, second, lanes, collapsed):
+    return [lane for lane in lanes if lane["id"] not in collapsed and
+            (first[lane["left_boundary"]] != first[lane["right_boundary"]] or
+             second[lane["left_boundary"]] != second[lane["right_boundary"]])]
+
+
+def _nondegenerate_faces(points, faces):
+    """Remove repeated vertices and zero-area triangles at a closed edge."""
+    vertices = tuple(dict.fromkeys(points))
+    indices = {point: index for index, point in enumerate(vertices)}
+    triangles = []
+    for face in faces:
+        face = tuple(dict.fromkeys(indices[points[index]] for index in face))
+        for i in range(1, len(face) - 1):
+            a, b, c = (vertices[index] for index in (face[0], face[i], face[i + 1]))
+            ux, uy, uz = (y - x for x, y in zip(a, b))
+            vx, vy, vz = (y - x for x, y in zip(a, c))
+            if math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) > 1e-15:
+                triangles.append((face[0], face[i], face[i + 1]))
+    return vertices, triangles
+
+
+def _lane_columns(first, second, first_up, second_up, lanes, interval, thickness):
+    for index, lane in enumerate(lanes):
+        left, right = lane["left_boundary"], lane["right_boundary"]
+        left_neighbor = lanes[index - 1]["right_boundary"] if index else left
+        right_neighbor = lanes[index + 1]["left_boundary"] if index + 1 < len(lanes) else right
+        top = (first[left], first[right], second[right], second[left])
+        adjacent = (first[left_neighbor], first[right_neighbor], second[right_neighbor], second[left_neighbor])
+        axes = (first_up, first_up, second_up, second_up)
+        bottom = tuple(neighbor if _height_difference(point, neighbor, axis) >= thickness
+                       else _below(point, axis, thickness)
+                       for point, neighbor, axis in zip(top, adjacent, axes))
+        vertices, faces = _nondegenerate_faces(top + bottom, FACES)
+        if faces:
+            yield _solid(f"lane-collider-{lane['id']}-{interval}", vertices, faces, LANE_COLORS[lane["kind"]],
+                         collide=True, visible=False)
+
+
+def _height_sides(first, second, first_up, second_up, lanes, interval, thickness):
+    """Draw the outer skin and the exposed face between neighbouring lane tops."""
+    outer_left, outer_right = lanes[0]["left_boundary"], lanes[-1]["right_boundary"]
+    left0, left1 = first[outer_left], second[outer_left]
+    right0, right1 = first[outer_right], second[outer_right]
+    faces = {
+        "left": (left1, _below(left1, second_up, thickness), _below(left0, first_up, thickness), left0),
+        "right": (right0, _below(right0, first_up, thickness), _below(right1, second_up, thickness), right1),
+    }
+    for previous, following in zip(lanes, lanes[1:]):
+        left, right = previous["right_boundary"], following["left_boundary"]
+        a, b, c, d = first[left], first[right], second[left], second[right]
+        start = _height_difference(a, b, first_up)
+        end = _height_difference(c, d, second_up)
+        if start >= 0 and end >= 0 and (start or end):
+            faces[f"curb-{left}"] = (a, b, d, c)
+        elif start <= 0 and end <= 0 and (start or end):
+            faces[f"curb-{left}"] = (d, c, a, b)
+    for side, face in faces.items():
+        # A curb whose height vanishes at one end has a triangular side.
+        vertices, triangles = _nondegenerate_faces(face, (tuple(range(len(face))),))
+        if triangles:
+            yield _solid(f"{SIDE_PREFIX}{side}-{interval}", vertices, triangles, SIDE_COLOR,
+                         collide=False, visible=True)
 
 
 def _solid(name, vertices, faces, color, *, collide, visible):
@@ -206,7 +337,8 @@ def plan_outline(path: Path) -> dict:
     step = max(1, math.ceil(len(left) / (PLAN_OUTLINE_POINTS // 2)))
     keep = lambda points: points[::step] + ([points[-1]] if (len(points) - 1) % step else [])
     ring = keep(left) + keep(right)[::-1]
-    heights = [point[2] for points in sections for point in (points[0], points[-1])]
+    heights = [point[2] for points in sections
+               for point in (points if data.get("schema") == HEIGHT_SCHEMA else (points[0], points[-1]))]
     result = {"outline": [[round(x, 3), round(y, 3)] for x, y, _ in ring],
               "z_range_m": [round(min(heights), 6), round(max(heights), 6)]}
     _PLAN_CACHE[key] = result
