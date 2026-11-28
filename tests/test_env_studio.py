@@ -198,7 +198,7 @@ class StudioServerTest(unittest.TestCase):
         self.assertTrue(next(item for item in listed if item["id"] == "drone-practice-field")["editable"])
 
     def test_workspace_environments_are_listed_only_in_the_import_dialog(self):
-        pack = self.workspace / "hakoniwa-scenario-pro/environments/highway-3lane"
+        pack = self.workspace / "hakoniwa-scenario-pro/assets/environments/highway-3lane"
         pack.mkdir(parents=True)
         (pack / "highway-3lane.yaml").write_text(yaml.safe_dump({
             "schema": env_studio.env_schema.RECIPE_SCHEMA, "name": "高速道路", "description": "3 lanes",
@@ -228,7 +228,7 @@ class StudioServerTest(unittest.TestCase):
         self.assertNotIn("highway-3lane", {item["id"] for item in listed})
 
     def test_import_copies_recipe_assets_rewrites_catalog_and_records_source(self):
-        pack = self.workspace / "hakoniwa-scenario-pro/environments/highway-3lane"
+        pack = self.workspace / "hakoniwa-scenario-pro/assets/environments/highway-3lane"
         assets = pack / "highway-3lane.assets"
         assets.mkdir(parents=True)
         (assets / "building.glb").write_bytes(b"glTF-test")
