@@ -47,6 +47,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import env_schema  # noqa: E402
 import env_terrain  # noqa: E402
 from env_diagnostics import DiagnosticError  # noqa: E402
+from env_road_ribbon import SIDE_COLOR, SIDE_PREFIX  # noqa: E402
 from env_types import Solid, rotation_matrix  # noqa: E402
 
 GENERATOR_VERSION = "4"
@@ -529,7 +530,7 @@ def asset_scale(obj: env_schema.EnvObject) -> tuple[float, float, float]:
 
 
 def ribbon_top_pieces(solids, *, min_up: float = 0.1) -> list:
-    """A road_ribbon's look: one mesh per colour, its solids' upward faces only, shared vertices.
+    """A road_ribbon's look: one mesh per colour, with tops and exposed sides.
 
     The ribbon is many thin convex columns (for MuJoCo's contacts); drawn one primitive per
     column with all six sides, a large network was a 1 GB GLB of 850,000 primitives (CARLA
@@ -541,12 +542,13 @@ def ribbon_top_pieces(solids, *, min_up: float = 0.1) -> list:
         if not solid.visible:
             continue
         positions, normals, indices = solid_mesh(solid)
+        side = solid.name.startswith(SIDE_PREFIX)
         decal = 1 if solid.name.startswith("lane-") else 2 if solid.name.startswith("mark-") else 0
         key = f"{solid.color}@{decal}" if decal else solid.color
         out_positions, out_normals, out_indices, index_of = merged.setdefault(key, ([], [], [], {}))
         for t in range(0, len(indices), 3):
             corners = indices[t:t + 3]
-            if sum(normals[i][2] for i in corners) / 3 < min_up:
+            if not side and sum(normals[i][2] for i in corners) / 3 < min_up:
                 continue  # a side or the bottom: not seen from above
             for i in corners:
                 key = (round(positions[i][0], 6), round(positions[i][1], 6), round(positions[i][2], 6),
@@ -564,7 +566,7 @@ def ribbon_top_pieces(solids, *, min_up: float = 0.1) -> list:
             for color, (positions, normals, indices, _) in merged.items() if indices]
 
 
-RIBBON_SIDE_COLOR = "#2f3134"
+RIBBON_SIDE_COLOR = SIDE_COLOR
 
 
 def _ribbon_edge_sides(solids):
