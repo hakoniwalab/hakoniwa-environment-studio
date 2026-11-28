@@ -104,7 +104,8 @@ def terrain_samples(terrain) -> dict:
                 "nrow": rows, "ncol": cols, "low": low, "high": high}
     half = (terrain.half_north, terrain.half_east)
     return {"bytes": struct.pack("<ii4f", 2, 2, 0.0, 0.0, 0.0, 0.0), "size": (*half, FLAT_HEIGHT_M, FLAT_BASE_M),
-            "offset": 0.0, "pos_z": 0.0, "half": half, "nrow": 2, "ncol": 2, "low": 0.0, "high": 0.0}
+            "offset": 0.0, "pos_z": terrain.surface_z_m, "half": half, "nrow": 2, "ncol": 2,
+            "low": terrain.surface_z_m, "high": terrain.surface_z_m}
 
 
 def world_mjcf(recipe: env_schema.Recipe, hfield_file: str, ground: dict) -> str:

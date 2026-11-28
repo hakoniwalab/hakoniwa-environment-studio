@@ -109,6 +109,8 @@ types:
 | `flat` | z = 0 の平らな地面 |
 | `hfield` | 高さの格子（MuJoCo hfield）。`generator` がパラメータから作る |
 
+平坦な地面の Recipe では `terrain.below_roads_m` に正の距離を指定できます。地面の上面は、道路コライダー全体の最低点からその距離を引いた高さと Z=0 m の低い方です。道路は Recipe の座標に置き、生成時に地面との間隔を確認します。解決した地面の高さは MJCF、GLB、Urban 出力に反映します。
+
 `hills` 生成器は `max_height_m`・`hills`（丘の数）・`radius_m`・`seed`・`resolution_m`（格子の間隔）を読み、乱数の種で決まる場所にガウス型の丘を置きます。**同じパラメータからは必ず同じ地形**ができるので、Recipe に格子データを持たずに済み、AI も再現できます。
 
 `envsim` 生成器は、hakoniwa-envsim がビルドした City World の地形（PLATEAU の DEM から作った hfield）を**そのまま**使います（地面の品目 `city-dem`、型 `dem_terrain`）。
