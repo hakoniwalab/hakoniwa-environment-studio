@@ -45,6 +45,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -146,15 +147,19 @@ JOB_INFO = "job.json"
 
 def _publish(staging: Path, job: Path) -> None:
     """Move a finished job folder into place in one step, so a reader of the
-    export folder never sees a half-written job. The staging folder sits next
-    to the job; paths recorded while it was written name the final place."""
-    for path in staging.rglob("*.json"):
-        text = path.read_text(encoding="utf-8")
-        if str(staging) in text:
-            path.write_text(text.replace(str(staging), str(job)), encoding="utf-8")
+    export folder never sees a half-written job."""
     if job.exists():
         shutil.rmtree(job)
     staging.replace(job)
+
+
+def _source_path(source: Path | None, resolved: Path, base: Path) -> str:
+    if source is not None and source.is_absolute():
+        return str(source)
+    try:
+        return Path(os.path.relpath(resolved, base)).as_posix()
+    except ValueError:  # another Windows drive: only an absolute path can name it
+        return str(resolved)
 
 
 def _write_job_info(staging: Path, title: str, source: dict) -> None:
@@ -193,11 +198,13 @@ def road_projection(recipe_path: Path) -> dict | None:
     return None
 
 
-def export(recipe_path: Path, job: Path | None = None) -> dict:
+def export(recipe_path: Path, job: Path | None = None, *, keep_absolute_source: bool = True) -> dict:
     """Write a saved Recipe as a City World job (the format of
     hakoniwa-urban-mobility's schemas/city-world-job.yaml); returns what was
     written. The job is complete when it appears (written next to it, then
-    moved into place)."""
+    moved into place). The Studio's Recipe ID lookup sets keep_absolute_source
+    to False because it supplies the Recipe's path itself."""
+    source = recipe_path if keep_absolute_source else None
     recipe_path = recipe_path.resolve()
     try:
         recipe = env_schema.load_recipe(recipe_path)
@@ -209,9 +216,6 @@ def export(recipe_path: Path, job: Path | None = None) -> dict:
     world_dir, terrain_dir = staging / "build/world", staging / "build/components/terrain"
     for folder in (world_dir, terrain_dir, staging / "viewer"):
         folder.mkdir(parents=True)
-
-    def final(path: Path) -> str:
-        return str(job / path.relative_to(staging))
 
     try:
         ground = terrain_samples(recipe.terrain)
@@ -230,8 +234,8 @@ def export(recipe_path: Path, job: Path | None = None) -> dict:
             "schema_version": 1, "half_extent_m": {"north_south": north_south, "east_west": east_west},
             "coordinate_system": MJCF_FRAME, "nrow": ground["nrow"], "ncol": ground["ncol"],
             "minimum_altitude_m": ground["low"], "maximum_altitude_m": ground["high"],
-            "altitude_offset_m": ground["offset"], "hfield": {"path": final(hfield), "sha256": _sha256(hfield)},
-            "mjcf": final(terrain_dir / "terrain.xml"),
+            "altitude_offset_m": ground["offset"], "hfield": {"path": hfield.name, "sha256": _sha256(hfield)},
+            "mjcf": "terrain.xml",
         }, indent=2) + "\n", encoding="utf-8")
         shutil.copy2(glb, staging / "viewer/city-world.glb")
         env_colliders.collider_glb(mjcf, staging / "viewer/city-world-colliders.glb",
@@ -240,7 +244,7 @@ def export(recipe_path: Path, job: Path | None = None) -> dict:
         receipt = {
             "schema_version": 1,
             "kind": "city" if origin else "plain",
-            "world_frame": final(world_dir),
+            "world_frame": ".",
             "coordinate_frame": {
                 "schema_version": 1,
                 "origin": {"latitude": origin["lat_deg"] if origin else 0.0,
@@ -251,11 +255,11 @@ def export(recipe_path: Path, job: Path | None = None) -> dict:
                 "altitude_reference": ("the Envsim terrain's lowest altitude" if recipe.terrain.hfield
                                        else "the environment's ground datum at z = 0"),
             },
-            "mjcf": {"path": final(mjcf), "sha256": _sha256(mjcf)},
-            "glb": {"path": final(glb), "bytes": glb.stat().st_size, "sha256": _sha256(glb)},
-            "components": {"terrain_xml": final(terrain_dir / "terrain.xml"), "extra_mjcf": []},
+            "mjcf": {"path": mjcf.name, "sha256": _sha256(mjcf)},
+            "glb": {"path": glb.name, "bytes": glb.stat().st_size, "sha256": _sha256(glb)},
+            "components": {"terrain_xml": "../components/terrain/terrain.xml", "extra_mjcf": []},
             "producer": {"tool": "hakoniwa-environment-studio", "version": env_version.VERSION,
-                         "recipe": str(recipe_path), "name": recipe.name,
+                         "recipe": _source_path(source, recipe_path, world_dir), "name": recipe.name,
                          "fingerprint": env_generate.fingerprint(recipe)},
         }
         if origin:
@@ -266,7 +270,7 @@ def export(recipe_path: Path, job: Path | None = None) -> dict:
                 frame["road_projection"] = roads
         (world_dir / "city-world-receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n",
                                                            encoding="utf-8")
-        _write_job_info(staging, recipe.name, {"kind": "recipe", "path": str(recipe_path)})
+        _write_job_info(staging, recipe.name, {"kind": "recipe", "path": _source_path(source, recipe_path, staging)})
         _publish(staging, job)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
@@ -285,7 +289,8 @@ def export_city_world(build: Path, export_dir: Path, title: str | None = None) -
     small City World job: its receipt (whose absolute paths keep naming the
     build's MJCF and GLB), the building outlines (build/city-world-lod1.json),
     and the viewer folder. The job folder is named after the build's."""
-    build = build.resolve()
+    source = build
+    build = source.resolve()
     receipt = city_world_receipt(build)
     viewer = build.parent / "viewer"
     if not receipt.is_file():
@@ -302,7 +307,8 @@ def export_city_world(build: Path, export_dir: Path, title: str | None = None) -
         if outlines.is_file():
             shutil.copy2(outlines, staging / "build/city-world-lod1.json")
         shutil.copytree(viewer, staging / "viewer")
-        _write_job_info(staging, title or build.parent.name, {"kind": "city-world", "path": str(build)})
+        _write_job_info(staging, title or build.parent.name,
+                        {"kind": "city-world", "path": _source_path(source, build, staging)})
         _publish(staging, job)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
@@ -319,7 +325,7 @@ def exported(export_dir: Path) -> dict[str, dict]:
     for info_path in sorted(export_dir.glob(f"*/{JOB_INFO}")):
         try:
             info = json.loads(info_path.read_text(encoding="utf-8"))
-            source = str(Path(info["source"]["path"]).resolve())
+            source = str((info_path.parent / Path(info["source"]["path"])).resolve())
         except (OSError, ValueError, KeyError, TypeError):
             continue
         found[source] = {"id": info_path.parent.name, "title": info.get("title") or info_path.parent.name,

@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 
 # MJCF (X=North, Y=West, Z=Up) -> GLB (X=East, Y=Up, Z=-North).
@@ -82,6 +83,8 @@ def collider_glb(source: Path, out: Path, receipt: Path) -> dict:
     import numpy
     import trimesh
 
+    source_path = Path(os.path.relpath(source, receipt.parent)).as_posix()
+    output_path = Path(os.path.relpath(out, receipt.parent)).as_posix()
     model = mujoco.MjModel.from_xml_path(str(source))
     data = mujoco.MjData(model)
     # Positions only: mj_forward also runs the collision detection, which ran out of MuJoCo's stack on a
@@ -116,11 +119,12 @@ def collider_glb(source: Path, out: Path, receipt: Path) -> dict:
     out.write_bytes(scene.export(file_type="glb"))
     result = {
         "schema_version": 1,
-        "source_mjcf": str(source),
+        "source_mjcf": source_path,
         "coordinate_transform": "MJCF(X=North,Y=West,Z=Up)->Three.js(X=East,Y=Up,Z=-North)",
         "geom_counts": dict(sorted(counts.items())),
         "triangle_count": triangles,
-        "output": {"path": str(out), "bytes": out.stat().st_size, "sha256": hashlib.sha256(out.read_bytes()).hexdigest()},
+        "output": {"path": output_path, "bytes": out.stat().st_size,
+                   "sha256": hashlib.sha256(out.read_bytes()).hexdigest()},
         "purpose": "debug visualization only; MuJoCo remains the collision authority",
         "made_by": "hakoniwa-environment-studio tools/env_colliders.py (from the compiled MuJoCo model)",
     }

@@ -7,7 +7,9 @@ Skipped without MuJoCo (the checks compile the worlds)."""
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -18,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import env_citygml  # noqa: E402
 import env_generate  # noqa: E402
 import env_schema  # noqa: E402
 import env_urban  # noqa: E402
@@ -92,6 +95,9 @@ class UrbanExportTest(unittest.TestCase):
         self.assertEqual(receipt["coordinate_frame"]["half_extent_m"], {"north_south": 20.0, "east_west": 15.0})
         recipe = env_schema.load_recipe(path)
         self.assertEqual(receipt["producer"]["fingerprint"], env_generate.fingerprint(recipe))
+        self.assertEqual(receipt["producer"]["recipe"], str(path))
+        self.assertEqual(json.loads((job / "job.json").read_text(encoding="utf-8"))["source"]["path"], str(path))
+        self.assertEqual(env_urban.exported(job.parent)[str(path)]["job"], str(job))
         # Only size / asset / worldbody, and no angle a compiler setting could read.
         root = ET.parse(job / "build/world/city-world.xml").getroot()
         self.assertEqual({element.tag for element in root}, {"asset", "worldbody"})
@@ -106,6 +112,52 @@ class UrbanExportTest(unittest.TestCase):
         self.assertNotIn(".partial", (job / "build/world/city-world-receipt.json").read_text(encoding="utf-8"))
         problems = urban_contract_errors(job / "build/world/city-world-receipt.json")
         if problems is not None:  # urban-mobility's own check of the format, when it is next to the Studio
+            self.assertEqual(problems, [])
+
+    def test_receipts_follow_the_job_and_relative_recipe_after_a_move(self):
+        delivery = self.dir / "delivery"
+        recipe = delivery / "recipes/examples/course.yaml"
+        recipe.parent.mkdir(parents=True)
+        shutil.copytree(ROOT / "catalogs/starter", delivery / "catalogs/starter")
+        shutil.copy2(ROOT / "recipes/examples/car-test-course.yaml", recipe)
+        result = env_urban.export(Path(os.path.relpath(recipe)), delivery / "jobs/course")
+        moved = delivery.rename(self.dir / "elsewhere")
+        job = moved / "jobs/course"
+        receipt_path = job / "build/world/city-world-receipt.json"
+        terrain_receipt = job / "build/components/terrain/terrain-receipt.json"
+        collider_receipt = job / "viewer/city-world-colliders-receipt.json"
+
+        def check_file(path, value, expected, sha256=None):
+            self.assertEqual(value, expected)
+            self.assertFalse(Path(value).is_absolute())
+            self.assertNotIn("\\", value)
+            target = path.parent / value
+            self.assertTrue(target.is_file(), target)
+            if sha256:
+                self.assertEqual(hashlib.sha256(target.read_bytes()).hexdigest(), sha256)
+            return target
+
+        receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+        self.assertEqual(receipt["world_frame"], ".")
+        self.assertEqual(receipt["producer"]["fingerprint"], result["fingerprint"])
+        for key, name in (("mjcf", "city-world.xml"), ("glb", "city-world.glb")):
+            check_file(receipt_path, receipt[key]["path"], name, receipt[key]["sha256"])
+        check_file(receipt_path, receipt["components"]["terrain_xml"], "../components/terrain/terrain.xml")
+        check_file(receipt_path, receipt["producer"]["recipe"], "../../../../recipes/examples/course.yaml")
+        terrain = json.loads(terrain_receipt.read_text(encoding="utf-8"))
+        check_file(terrain_receipt, terrain["hfield"]["path"], "terrain.hf", terrain["hfield"]["sha256"])
+        check_file(terrain_receipt, terrain["mjcf"], "terrain.xml")
+        collider = json.loads(collider_receipt.read_text(encoding="utf-8"))
+        check_file(collider_receipt, collider["source_mjcf"], "../build/world/city-world.xml")
+        output = collider["output"]
+        check_file(collider_receipt, output["path"], "city-world-colliders.glb", output["sha256"])
+        info = json.loads((job / "job.json").read_text(encoding="utf-8"))
+        check_file(job / "job.json", info["source"]["path"], "../../recipes/examples/course.yaml")
+        self.assertEqual(env_urban.exported(job.parent)[str(moved / "recipes/examples/course.yaml")]["job"], str(job))
+        self.assertTrue(env_citygml.envsim_outputs(job / "build")["terrain"]["hf"].is_file())
+        compiled(path=receipt_path.parent / receipt["mjcf"]["path"])
+        problems = urban_contract_errors(receipt_path)
+        if problems is not None:
             self.assertEqual(problems, [])
 
     def test_every_urban_geom_keeps_the_current_main_branch_pose(self):
@@ -136,7 +188,7 @@ class UrbanExportTest(unittest.TestCase):
         self.assertTrue(numpy.allclose(studio_model.hfield_data, urban_model.hfield_data, atol=1e-6))
         self.assertTrue(numpy.allclose(studio_model.hfield_size, urban_model.hfield_size))
         terrain_receipt = json.loads((Path(result["job"]) / "build/components/terrain/terrain-receipt.json").read_text(encoding="utf-8"))
-        raw = Path(terrain_receipt["hfield"]["path"]).read_bytes()
+        raw = (Path(result["job"]) / "build/components/terrain" / terrain_receipt["hfield"]["path"]).read_bytes()
         nrow, ncol = int.from_bytes(raw[:4], "little"), int.from_bytes(raw[4:8], "little")
         self.assertEqual((nrow, ncol), (recipe.terrain.ncol, recipe.terrain.nrow))
         self.assertAlmostEqual(terrain_receipt["maximum_altitude_m"], recipe.terrain.max_height_m, places=5)
@@ -147,7 +199,8 @@ class UrbanExportTest(unittest.TestCase):
 def urban_contract_errors(receipt: Path) -> list | None:
     """urban-mobility's own check of a City World job (its tools/city_world_job.py),
     when it is next to the Studio: the format the Studio writes is urban's."""
-    tools = ROOT.parent / "hakoniwa-urban-mobility" / "tools"
+    urban = Path(os.environ.get("HAKONIWA_URBAN_MOBILITY_ROOT", ROOT.parent / "hakoniwa-urban-mobility"))
+    tools = urban / "tools"
     if not (tools / "city_world_job.py").is_file():
         return None
     sys.path.insert(0, str(tools))
@@ -159,6 +212,37 @@ def urban_contract_errors(receipt: Path) -> list | None:
         sys.path.remove(str(tools))
     _job, problems = city_world_job.check(receipt, workspace=ROOT.parent)
     return [problem.as_json() for problem in problems if problem.severity == "error"]
+
+class ReceiptReadTest(unittest.TestCase):
+    def test_citygml_reads_relative_and_legacy_absolute_component_paths(self):
+        with tempfile.TemporaryDirectory() as directory:
+            build = Path(directory).resolve() / "build"
+            world = build / "world"
+            components = build / "components"
+            terrain = components / "terrain"
+            roads = components / "roads"
+            for folder in (world, terrain, roads):
+                folder.mkdir(parents=True)
+            paths = (terrain / "terrain.xml", terrain / "grid.hf", roads / "roads.xml", roads / "roads.glb")
+            for path in paths:
+                path.write_bytes(b"fixture")
+            for legacy in (False, True):
+                with self.subTest(legacy=legacy):
+                    def reference(path, base):
+                        return str(path) if legacy else Path(os.path.relpath(path, base)).as_posix()
+
+                    (world / "city-world-receipt.json").write_text(json.dumps({"components": {
+                        "terrain_xml": reference(paths[0], world), "buildings_xml": reference(paths[2], world),
+                        "extra_mjcf": [reference(paths[2], world)],
+                        "glb_geometry_counts": {reference(paths[3], world): 1},
+                    }}), encoding="utf-8")
+                    (terrain / "terrain-receipt.json").write_text(
+                        json.dumps({"hfield": {"path": reference(paths[1], terrain)}}), encoding="utf-8")
+                    outputs = env_citygml.envsim_outputs(build)
+                    self.assertEqual(outputs["terrain"]["hf"].resolve(), paths[1])
+                    self.assertEqual(outputs["buildings_xml"].resolve(), paths[2])
+                    self.assertEqual(outputs["layers"]["roads"], {"xml": paths[2], "glb": paths[3]})
+
 
 class CityWorldExportTest(unittest.TestCase):
     """An Envsim City World build written to the export folder as it is (a
@@ -261,7 +345,7 @@ class UrbanExportOfACityWorldTest(unittest.TestCase):
                 "type": "proj4", "definition": definition, "source_to_environment": placement,
             })
             envsim_model, envsim_data = compiled(path=build / "world/city-world.xml")
-            urban_model, urban_data = compiled(path=Path(receipt["mjcf"]["path"]))
+            urban_model, urban_data = compiled(path=Path(result["receipt"]).parent / receipt["mjcf"]["path"])
             ours = {name.split("/", 1)[-1]: index for name, index in geoms(urban_model).items()}
             for name, index in geoms(envsim_model).items():
                 other = ours[env_generate.TERRAIN_GEOM if name == "plateau_ground" else name]
@@ -283,7 +367,12 @@ class UrbanRouteTest(unittest.TestCase):
             self.assertIn("--export-dir", str(caught.exception))
             with mock.patch.object(env_studio, "EXPORT_DIR", Path(directory) / "exports"):
                 result = env_studio.export_urban("car-test-course", {})
-                self.assertEqual(result["job"], str((Path(directory) / "exports/car-test-course").resolve()))
+                job = Path(result["job"])
+                self.assertEqual(job, (Path(directory) / "exports/car-test-course").resolve())
+                info = json.loads((job / "job.json").read_text(encoding="utf-8"))
+                source = info["source"]["path"]
+                self.assertFalse(Path(source).is_absolute())
+                self.assertEqual((job / source).resolve(), ROOT / "recipes/examples/car-test-course.yaml")
                 with self.assertRaises(env_studio.StudioError):
                     env_studio.export_urban("no-such-recipe", {})
 
