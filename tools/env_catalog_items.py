@@ -220,7 +220,10 @@ def register(recipe: env_schema.Recipe, object_id: str, name: str, item_id: str 
         lowest_env_z = -lift if obj.visual is not None else (
             (_mjcf_lowest_z(ET.fromstring(text)) or anchor["z_m"]) - anchor["z_m"])
         assets.mkdir(parents=True, exist_ok=True)
-        (assets / f"{item_id}.xml").write_text(framed_mjcf(text, anchor, lowest_env_z, item_id), encoding="utf-8")
+        (assets / f"{item_id}.xml").write_text(
+            framed_mjcf(text, anchor, lowest_env_z, item_id),
+            encoding="utf-8", newline="\n",
+        )
         params["collision"] = f"assets/{item_id}.xml"
     geo = recipe.geo or {}
     source = {key: value for key, value in (obj.source or {}).items() if key != "tags"}
@@ -322,7 +325,10 @@ def delete_item(item_id: str, recipes: Path, trash: Path, catalog: Path | None =
         source = path.parent / "assets" / f"{item_id}{suffix}"
         if source.exists():
             shutil.move(str(source), str(target / source.name))
-    (target / "item.yaml").write_text(yaml.safe_dump(entry, allow_unicode=True, sort_keys=False), encoding="utf-8")
+    (target / "item.yaml").write_text(
+        yaml.safe_dump(entry, allow_unicode=True, sort_keys=False),
+        encoding="utf-8", newline="\n",
+    )
     data["items"] = [item for item in data["items"] if item.get("id") != item_id]
     env_schema.save_yaml(data, path)
     return {"deleted": item_id, "trash": str(target)}

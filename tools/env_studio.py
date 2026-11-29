@@ -464,7 +464,7 @@ def import_environment(body: object) -> dict:
     records = target_directory / ".imports"
     records.mkdir(parents=True, exist_ok=True)
     (records / f"{target_id}.json").write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n",
-                                                encoding="utf-8")
+                                                encoding="utf-8", newline="\n")
     return {"id": target_id, "path": str(target), "copied_files": len(copied), "source": record}
 
 
@@ -883,7 +883,10 @@ def import_map(body: object) -> dict:
         raise StudioError(f"地図から作れません: {exc}") from exc
     directory.mkdir(parents=True, exist_ok=True)
     env_schema.save_yaml(recipe, target)
-    (data_dir / "map.json").write_text(json.dumps(osm_json or geojson, ensure_ascii=False), encoding="utf-8")
+    (data_dir / "map.json").write_text(
+        json.dumps(osm_json or geojson, ensure_ascii=False),
+        encoding="utf-8", newline="\n",
+    )
     return {
         "id": recipe_id, "path": str(target), "citygml": str(data_dir), "size_m": recipe["size_m"],
         "buildings": report["buildings"], "roads": report["roads"],
@@ -1493,7 +1496,7 @@ def start(port: int, open_browser: bool, state_dir: Path, export_dir: Path | Non
     # The server's own pid (see INSTANCE_ENV); status and stop check it.
     state = {"app": APP_NAME, "pid": health["pid"], "port": port, "url": url, "log": str(log),
              "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
-    _state_path(state_dir).write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8")
+    _state_path(state_dir).write_text(json.dumps(state, indent=2) + "\n", encoding="utf-8", newline="\n")
     print(f"Environment Studio started: {url} (pid {health['pid']})")
     print(f"  open it with: {command_hint('open')}")
     print(f"  stop it with: {command_hint('stop')}")

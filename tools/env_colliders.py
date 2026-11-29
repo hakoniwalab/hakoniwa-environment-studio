@@ -128,7 +128,7 @@ def collider_glb(source: Path, out: Path, receipt: Path) -> dict:
         "purpose": "debug visualization only; MuJoCo remains the collision authority",
         "made_by": "hakoniwa-environment-studio tools/env_colliders.py (from the compiled MuJoCo model)",
     }
-    receipt.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    receipt.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8", newline="\n")
     return result
 
 

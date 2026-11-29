@@ -751,7 +751,7 @@ def save_yaml(data: dict, path: Path) -> None:
     text = yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=120)
     handle, temporary = tempfile.mkstemp(prefix=f".{path.stem}.", suffix=".tmp", dir=path.parent)
     try:
-        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+        with os.fdopen(handle, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(text)
         os.replace(temporary, path)
     except BaseException:

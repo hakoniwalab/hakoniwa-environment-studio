@@ -168,7 +168,7 @@ def _write_job_info(staging: Path, title: str, source: dict) -> None:
         "producer": {"tool": "hakoniwa-environment-studio", "version": env_version.VERSION,
                      "commit": env_version.build_info()["commit"]},
         "source": source,
-    }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def horizontal_projection(geo: dict) -> dict | None:
@@ -224,9 +224,9 @@ def export(recipe_path: Path, job: Path | None = None, *, keep_absolute_source: 
             '<mujoco model="studio_terrain">\n'
             f'  <asset>\n    <hfield name="terrain" file="terrain.hf" size="{_numbers(ground["size"])}"/>\n  </asset>\n'
             f'  <worldbody>\n    <geom name="terrain" type="hfield" hfield="terrain" pos="0 0 {ground["pos_z"]!r}"/>\n'
-            '  </worldbody>\n</mujoco>\n', encoding="utf-8")
+            '  </worldbody>\n</mujoco>\n', encoding="utf-8", newline="\n")
         (world_dir / "city-world.xml").write_text(world_mjcf(recipe, "../components/terrain/terrain.hf", ground),
-                                                  encoding="utf-8")
+                                                  encoding="utf-8", newline="\n")
         (world_dir / "city-world.glb").write_bytes(env_generate.environment_glb(recipe))
         mjcf, glb, hfield = world_dir / "city-world.xml", world_dir / "city-world.glb", terrain_dir / "terrain.hf"
         north_south, east_west = ground["half"]
@@ -236,7 +236,7 @@ def export(recipe_path: Path, job: Path | None = None, *, keep_absolute_source: 
             "minimum_altitude_m": ground["low"], "maximum_altitude_m": ground["high"],
             "altitude_offset_m": ground["offset"], "hfield": {"path": hfield.name, "sha256": _sha256(hfield)},
             "mjcf": "terrain.xml",
-        }, indent=2) + "\n", encoding="utf-8")
+        }, indent=2) + "\n", encoding="utf-8", newline="\n")
         shutil.copy2(glb, staging / "viewer/city-world.glb")
         env_colliders.collider_glb(mjcf, staging / "viewer/city-world-colliders.glb",
                                    staging / "viewer/city-world-colliders-receipt.json")
@@ -269,7 +269,7 @@ def export(recipe_path: Path, job: Path | None = None, *, keep_absolute_source: 
             if roads := road_projection(recipe_path):
                 frame["road_projection"] = roads
         (world_dir / "city-world-receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n",
-                                                           encoding="utf-8")
+                                                           encoding="utf-8", newline="\n")
         _write_job_info(staging, recipe.name, {"kind": "recipe", "path": _source_path(source, recipe_path, staging)})
         _publish(staging, job)
     except BaseException:

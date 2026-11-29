@@ -993,10 +993,13 @@ def generate(recipe: env_schema.Recipe, out_dir: Path) -> dict[str, Path]:
         source = Path(recipe.terrain.hfield["path"])
         paths["hfield"] = out_dir / hfield_file
         paths["hfield"].write_bytes(source.read_bytes())
-    paths["mjcf"].write_text(mjcf, encoding="utf-8")
+    paths["mjcf"].write_text(mjcf, encoding="utf-8", newline="\n")
     files = {kind: {"path": paths[kind].name, "sha256": hashlib.sha256(paths[kind].read_bytes()).hexdigest()}
              for kind in ("glb", "mjcf")}
-    paths["manifest"].write_text(json.dumps(manifest(recipe, files), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    paths["manifest"].write_text(
+        json.dumps(manifest(recipe, files), indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8", newline="\n",
+    )
     return paths
 
 
