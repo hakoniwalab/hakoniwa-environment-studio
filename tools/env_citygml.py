@@ -816,7 +816,7 @@ def copy_terrain(terrain: dict, asset_dir: Path, base_dir: Path) -> tuple[dict, 
         shutil.copyfile(terrain["xml"], target / "terrain.xml")
         receipt["mjcf"] = "terrain.xml"
     (target / "terrain-receipt.json").write_text(json.dumps(receipt, ensure_ascii=False, indent=2) + "\n",
-                                                 encoding="utf-8")
+                                                 encoding="utf-8", newline="\n")
     params = {"dem": Path(os.path.relpath(target / "terrain-receipt.json", base_dir)).as_posix()}
     if terrain["glb"].is_file():
         shutil.copyfile(terrain["glb"], target / "terrain.glb")

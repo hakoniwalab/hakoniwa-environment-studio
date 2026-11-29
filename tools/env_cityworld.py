@@ -340,7 +340,7 @@ def osm_citygml(folder: Path, center: tuple[float, float], half: tuple[float, fl
     if not receipt.get("roads"):  # Envsim's City World needs roads (source.kind files: bldg and tran)
         raise BuildError("この範囲には、City World に使える道路がありません（OpenStreetMap の歩道・階段・トンネルは"
                          "道路にしません）。車道が入るように範囲を広げるか、動かしてください。")
-    (folder / "map.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    (folder / "map.json").write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8", newline="\n")
     return folder, {"provider": "geojson" if geojson is not None else "openstreetmap",
                     "data_timestamp": receipt.get("data_timestamp"),
                     "buildings": receipt.get("buildings"), "roads": receipt.get("roads"),
@@ -413,7 +413,7 @@ class Builds:
                     raise
                 options["terrain_uncovered_policy"] = "constant"
             config = job / "hakoniwa-envsim-build.yaml"
-            config.write_text(build_config(job, center, half, cache, options, files), encoding="utf-8")
+            config.write_text(build_config(job, center, half, cache, options, files), encoding="utf-8", newline="\n")
             (job / "job.json").write_text(json.dumps({
                 "schema_version": 1, "job_id": job_id, "name": body.get("name") or job_id,
                 "request": {"selection": body["selection"], "source": source,
@@ -421,12 +421,12 @@ class Builds:
                             "options": options, "offline": bool(body.get("offline")),
                             **({"map_data": map_data} if map_data else {})},
                 "created_by": "hakoniwa-environment-studio",
-            }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+            }, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
             log = job / "generation.log"
             # This module runs Envsim's build, then the viewer files (build_job below).
             command = [sys.executable, str(Path(__file__).resolve()), "build-job", str(job), "--envsim", str(envsim),
                        *(["--offline"] if body.get("offline") else [])]
-            with log.open("w", encoding="utf-8") as stream:
+            with log.open("w", encoding="utf-8", newline="\n") as stream:
                 stream.write(f"$ {' '.join(command)}\n")
                 stream.flush()
                 process = subprocess.Popen(command, cwd=envsim, stdout=stream, stderr=subprocess.STDOUT,
