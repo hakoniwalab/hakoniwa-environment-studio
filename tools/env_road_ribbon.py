@@ -18,6 +18,7 @@ RAISED_MARK_PREFIX = "mark-collider-"
 RAISED_MARK_VISUAL_PREFIX = "mark-relief-"
 FACES = ((0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1),
          (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0))
+MATCHED_FACES = (FACES[0], (4, 7, 6, 5), *FACES[2:])
 MARK_COLORS = {"standard": "#f4f4f4", "white": "#f4f4f4", "yellow": "#f1c232",
                "blue": "#4a86e8", "green": "#6aa84f", "red": "#cc0000", "orange": "#e69138"}
 LANE_COLORS = {
@@ -135,8 +136,9 @@ def load(path: Path, *, thickness_m: float, color: str, line_color: str, frictio
         else:
             # One convex column across the whole road, using shared top vertices.
             top = (first[0], first[-1], second[-1], second[0])
-            vertices = top + tuple((x, y, z - thickness_m) for x, y, z in top)
-            solids.append(_solid(f"slab-{interval}", vertices, FACES, color, collide=True, visible=slab_visible))
+            bottom = tuple((x, y, z - thickness_m) for x, y, z in top)
+            solids.append(_solid(f"slab-{interval}", top + bottom, _column_faces(top, bottom), color,
+                                 collide=True, visible=slab_visible))
     for interval, ((s0, first), (s1, second)) in enumerate(zip(sections, sections[1:]), 1):
         active = lanes
         if has_height:
@@ -155,7 +157,8 @@ def load(path: Path, *, thickness_m: float, color: str, line_color: str, frictio
             else:
                 lane_top = tuple(_add(point, (0, 0, 0), 0.0 if raised_markings else 0.0005) for point in lane_top)
                 lane_bottom = tuple((x, y, z - 0.0004) for x, y, z in lane_top)
-                solids.append(_solid(f"lane-{lane['id']}-{interval}", lane_top + lane_bottom, FACES,
+                solids.append(_solid(f"lane-{lane['id']}-{interval}", lane_top + lane_bottom,
+                                     _column_faces(lane_top, lane_bottom),
                                      LANE_COLORS[lane["kind"]], collide=False, visible=True))
         middle_s = (s0 + s1) / 2
         for marking in markings:
@@ -188,7 +191,8 @@ def load(path: Path, *, thickness_m: float, color: str, line_color: str, frictio
                 top_mark = (_add(p0, minus(q0), 0.003), _add(p0, q0, 0.003),
                             _add(p1, q1, 0.003), _add(p1, minus(q1), 0.003))
                 bottom = tuple((x, y, z - 0.002) for x, y, z in top_mark)
-                solids.append(_solid(f"mark-{boundary}-{line_index}-{interval}", top_mark + bottom, FACES,
+                solids.append(_solid(f"mark-{boundary}-{line_index}-{interval}", top_mark + bottom,
+                                     _column_faces(top_mark, bottom),
                                      MARK_COLORS[marking["color"]], collide=False, visible=True))
     for index, marking in enumerate(raised_markings):
         solids.extend(_raised_mark_solids(marking, index, thickness_m))
@@ -225,7 +229,7 @@ def _raised_mark_solids(marking, index, thickness_m):
         top = tuple((x, y, z + height) for x, y, z in base)
         # Embed the collider in the road so curvature and mesh rounding cannot leave a gap.
         bottom = tuple((x, y, z - min(thickness_m, 0.01)) for x, y, z in base)
-        vertices, faces = _nondegenerate_faces(top + bottom, FACES)
+        vertices, faces = _nondegenerate_faces(top + bottom, _column_faces(top, bottom))
         yield _solid(f"{RAISED_MARK_PREFIX}{index}-{i}", vertices, faces, color, collide=True, visible=False)
         exposed = [FACES[j] for j in (0, 3, 5)]
         if i == 0:
@@ -250,6 +254,25 @@ def _active_lanes(first, second, lanes, collapsed):
              second[lane["left_boundary"]] != second[lane["right_boundary"]])]
 
 
+def _triangle_normal(a, b, c):
+    ux, uy, uz = (y - x for x, y in zip(a, b))
+    vx, vy, vz = (y - x for x, y in zip(a, c))
+    return uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+
+
+def _planar(quad):
+    a, b, c, d = quad
+    normal = _triangle_normal(a, b, c)
+    offset = math.fsum(n * (end - start) for n, start, end in zip(normal, a, d))
+    return abs(offset) <= 1e-9 * math.hypot(*normal)
+
+
+def _column_faces(top, bottom):
+    # Face fans use the first and third corners as their diagonal. Flat caps keep
+    # the original indices for byte-identical exports; twisted caps pair 0-2 with 4-6.
+    return FACES if _planar(top) and _planar(bottom) else MATCHED_FACES
+
+
 def _nondegenerate_faces(points, faces):
     """Remove repeated vertices and zero-area triangles at a closed edge."""
     vertices = tuple(dict.fromkeys(points))
@@ -259,9 +282,7 @@ def _nondegenerate_faces(points, faces):
         face = tuple(dict.fromkeys(indices[points[index]] for index in face))
         for i in range(1, len(face) - 1):
             a, b, c = (vertices[index] for index in (face[0], face[i], face[i + 1]))
-            ux, uy, uz = (y - x for x, y in zip(a, b))
-            vx, vy, vz = (y - x for x, y in zip(a, c))
-            if math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) > 1e-15:
+            if math.hypot(*_triangle_normal(a, b, c)) > 1e-15:
                 triangles.append((face[0], face[i], face[i + 1]))
     return vertices, triangles
 
@@ -277,7 +298,7 @@ def _lane_columns(first, second, first_up, second_up, lanes, interval, thickness
         bottom = tuple(neighbor if _height_difference(point, neighbor, axis) >= thickness
                        else _below(point, axis, thickness)
                        for point, neighbor, axis in zip(top, adjacent, axes))
-        vertices, faces = _nondegenerate_faces(top + bottom, FACES)
+        vertices, faces = _nondegenerate_faces(top + bottom, _column_faces(top, bottom))
         if faces:
             yield _solid(f"lane-collider-{lane['id']}-{interval}", vertices, faces, LANE_COLORS[lane["kind"]],
                          collide=True, visible=False)

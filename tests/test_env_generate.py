@@ -1,3 +1,4 @@
+import hashlib
 import json
 import math
 from dataclasses import replace
@@ -130,6 +131,102 @@ class GlbTest(unittest.TestCase):
         self.assertEqual(env_generate.environment_mjcf(recipe), env_generate.environment_mjcf(load("hills-field")))
         self.assertEqual(env_generate.fingerprint(recipe), env_generate.fingerprint(load("hills-field")))
         self.assertNotEqual(env_generate.fingerprint(recipe), env_generate.fingerprint(load("drone-practice-field")))
+
+
+class RoadRibbonTest(unittest.TestCase):
+    def test_twisted_ribbon_caps_keep_their_thickness(self):
+        def height_at(vertices, triangles, x, y):
+            for a, b, c in triangles:
+                (ax, ay, az), (bx, by, bz), (cx, cy, cz) = (vertices[i] for i in (a, b, c))
+                area = (by - cy) * (ax - cx) + (cx - bx) * (ay - cy)
+                u = ((by - cy) * (x - cx) + (cx - bx) * (y - cy)) / area
+                v = ((cy - ay) * (x - cx) + (ax - cx) * (y - cy)) / area
+                w = 1 - u - v
+                if min(u, v, w) >= 0:
+                    return u * az + v * bz + w * cz
+            self.fail(f"the cap does not cover ({x}, {y})")
+
+        for schema, collider in ((env_road_ribbon.SCHEMA, "slab-1"),
+                                 (env_road_ribbon.HEIGHT_SCHEMA, "lane-collider-1-1")):
+            with self.subTest(schema=schema), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                # The high corners are opposite. With the old bottom diagonal the centre is inside out.
+                sections = [{"s_m": 0, "points_m": [[-2, 0, 5.0], [2, 0, 5.4]]},
+                            {"s_m": 4, "points_m": [[-2, 4, 5.4], [2, 4, 5.0]]}]
+                (root / "road.json").write_text(json.dumps({
+                    "schema": schema, "sections": sections, "markings": ["solid", "none"],
+                    "lanes": [{"id": 1, "kind": "driving", "left_boundary": 0, "right_boundary": 1}],
+                }), encoding="utf-8")
+                recipe = env_schema.parse_recipe({
+                    "schema": env_schema.RECIPE_SCHEMA, "name": "twisted ribbon",
+                    "catalog": str(ROOT / "catalogs/starter/catalog.yaml"),
+                    "size_m": {"east": 10, "north": 10}, "terrain": {"item": "asphalt-ground"},
+                    "objects": [{"id": "road", "item": "road-ribbon", "pose": {"x_m": 0, "y_m": 0},
+                                 "params": {"ribbon_file": "road.json", "thickness_m": 0.02}}],
+                }, root / "twisted.yaml")
+                xml = ET.fromstring(env_generate.environment_mjcf(recipe))
+                mesh = xml.find(f"./asset/mesh[@name='mesh:road/{collider}']")
+                coords = iter(map(float, mesh.attrib["vertex"].split()))
+                vertices = list(zip(coords, coords, coords))
+                indices = iter(map(int, mesh.attrib["face"].split()))
+                triangles = list(zip(indices, indices, indices))
+                for x in (-1.5, -1.0, -0.5, 0.0, 0.5, 1.0, 1.5):
+                    for y in (0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5):
+                        with self.subTest(x=x, y=y):
+                            top = height_at(vertices, triangles[:2], x, y)
+                            bottom = height_at(vertices, triangles[2:4], x, y)
+                            self.assertAlmostEqual(top - bottom, 0.02)
+
+    def test_road_ribbon_enables_multiccd_only_for_that_representation(self):
+        ordinary = ET.fromstring(env_generate.environment_mjcf(load("car-test-course")))
+        self.assertIsNone(ordinary.find("./option/flag[@multiccd='enable']"))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ribbon = root / "road.json"
+            ribbon.write_text(json.dumps({
+                "schema": "hakoniwa.road-ribbon/v1",
+                "sections": [
+                    {"s_m": 0, "points_m": [[-2, 0, 0], [0, 0, 0], [2, 0, 0]]},
+                    {"s_m": 5, "points_m": [[-2, 5, 0], [0, 5, 0], [2, 5, 0]]},
+                ],
+                "lanes": [
+                    {"id": 1, "kind": "driving", "left_boundary": 0, "right_boundary": 1, "speed_limit_kmh": 50},
+                    {"id": -1, "kind": "sidewalk", "left_boundary": 1, "right_boundary": 2, "speed_limit_kmh": 0},
+                ],
+                "markings": [{"boundary": 1, "start_s_m": 0, "end_s_m": 5, "color": "white",
+                              "lines": [{"pattern": "solid", "t_offset_m": 0, "width_m": 0.12,
+                                         "length_m": 0, "space_m": 0, "s_offset_m": 0}]}],
+            }), encoding="utf-8")
+            recipe_path = root / "ribbon.yaml"
+            recipe_path.write_text(
+                "\n".join((
+                    "schema: hakoniwa.environment-recipe/v1",
+                    "name: ribbon",
+                    f"catalog: {(ROOT / 'catalogs/starter/catalog.yaml').as_posix()}",
+                    "size_m: {east: 10, north: 10}",
+                    "terrain: {item: asphalt-ground}",
+                    "objects:",
+                    "  - id: road",
+                    "    item: road-ribbon",
+                    "    pose: {x_m: 0, y_m: 0}",
+                    "    params: {ribbon_file: road.json}",
+                )) + "\n",
+                encoding="utf-8",
+            )
+            recipe = env_schema.load_recipe(recipe_path)
+            xml = env_generate.environment_mjcf(recipe)
+            # The planar ribbon fixture built on main (63688e3).
+            self.assertEqual(hashlib.sha256(xml.encode("utf-8")).hexdigest(),
+                             "28dc7e24215ecb2b76f77e3325153246de48689610c382724558c1fb0ff93d70")
+            self.assertEqual(hashlib.sha256(env_generate.environment_glb(recipe)).hexdigest(),
+                             "a44db409693fef2b1e9eda4df924a671a1eb950aaf649a172b0a592b0e037773")
+            model = ET.fromstring(xml)
+            self.assertIsNotNone(model.find("./option/flag[@multiccd='enable']"))
+            # Its road marks are drawn by the GLB only: no collision-free geoms in the MJCF.
+            road_geoms = [geom for geom in model.iter("geom") if geom.get("name", "").startswith("geom:road/")]
+            self.assertTrue(road_geoms)
+            self.assertFalse([geom.get("name") for geom in road_geoms if geom.get("contype") == "0"])
 
 
 @unittest.skipIf(mujoco is None, "MuJoCo is not installed")
@@ -358,52 +455,6 @@ class MjcfTest(unittest.TestCase):
         self.assertEqual(plan["outline"][0], [-2, 0]); self.assertEqual(plan["outline"][10], [-2, 10])
         self.assertEqual(plan["outline"][11], [2, 10]); self.assertEqual(plan["outline"][-1], [2, 0])
         self.assertEqual(plan["z_range_m"], [0, 1.0])
-
-    def test_road_ribbon_enables_multiccd_only_for_that_representation(self):
-        ordinary = ET.fromstring(env_generate.environment_mjcf(load("car-test-course")))
-        self.assertIsNone(ordinary.find("./option/flag[@multiccd='enable']"))
-
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            ribbon = root / "road.json"
-            ribbon.write_text(json.dumps({
-                "schema": "hakoniwa.road-ribbon/v1",
-                "sections": [
-                    {"s_m": 0, "points_m": [[-2, 0, 0], [0, 0, 0], [2, 0, 0]]},
-                    {"s_m": 5, "points_m": [[-2, 5, 0], [0, 5, 0], [2, 5, 0]]},
-                ],
-                "lanes": [
-                    {"id": 1, "kind": "driving", "left_boundary": 0, "right_boundary": 1, "speed_limit_kmh": 50},
-                    {"id": -1, "kind": "sidewalk", "left_boundary": 1, "right_boundary": 2, "speed_limit_kmh": 0},
-                ],
-                "markings": [{"boundary": 1, "start_s_m": 0, "end_s_m": 5, "color": "white",
-                              "lines": [{"pattern": "solid", "t_offset_m": 0, "width_m": 0.12,
-                                         "length_m": 0, "space_m": 0, "s_offset_m": 0}]}],
-            }), encoding="utf-8")
-            recipe_path = root / "ribbon.yaml"
-            recipe_path.write_text(
-                "\n".join((
-                    "schema: hakoniwa.environment-recipe/v1",
-                    "name: ribbon",
-                    f"catalog: {(ROOT / 'catalogs/starter/catalog.yaml').as_posix()}",
-                    "size_m: {east: 10, north: 10}",
-                    "terrain: {item: asphalt-ground}",
-                    "objects:",
-                    "  - id: road",
-                    "    item: road-ribbon",
-                    "    pose: {x_m: 0, y_m: 0}",
-                    "    params: {ribbon_file: road.json}",
-                )) + "\n",
-                encoding="utf-8",
-            )
-            model = ET.fromstring(
-                env_generate.environment_mjcf(env_schema.load_recipe(recipe_path))
-            )
-            self.assertIsNotNone(model.find("./option/flag[@multiccd='enable']"))
-            # Its road marks are drawn by the GLB only: no collision-free geoms in the MJCF.
-            road_geoms = [geom for geom in model.iter("geom") if geom.get("name", "").startswith("geom:road/")]
-            self.assertTrue(road_geoms)
-            self.assertFalse([geom.get("name") for geom in road_geoms if geom.get("contype") == "0"])
 
     def test_geoms_are_where_the_solids_are(self):
         # Boxes, cylinders, tilted discs and a wedge (a mesh MuJoCo recentres).
