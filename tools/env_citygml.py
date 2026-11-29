@@ -639,16 +639,22 @@ def envsim_outputs(build: Path) -> dict | None:
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
     components = receipt.get("components", {})
     offset = float(receipt.get("coordinate_frame", {}).get("origin", {}).get("altitude_offset_m", 0.0))
-    terrain_dir = build / "components" / "terrain"
+    terrain_xml = receipt_path.parent / components["terrain_xml"] if components.get("terrain_xml") else (
+        build / "components" / "terrain" / "terrain.xml")
+    terrain_receipt = terrain_xml.with_name("terrain-receipt.json")
     terrain = None
-    if (terrain_dir / "terrain-receipt.json").is_file() and (terrain_dir / "terrain.hf").is_file():
-        terrain = {"receipt": terrain_dir / "terrain-receipt.json", "hf": terrain_dir / "terrain.hf",
-                   "xml": terrain_dir / "terrain.xml", "glb": terrain_dir / "terrain.glb"}
-    buildings_xml = Path(components["buildings_xml"]) if components.get("buildings_xml") else None
-    extra_mjcf = [Path(path) for path in components.get("extra_mjcf", [])]
+    if terrain_receipt.is_file():
+        data = json.loads(terrain_receipt.read_text(encoding="utf-8"))
+        hfield = terrain_receipt.parent / data.get("hfield", {}).get("path", "terrain.hf")
+        if hfield.is_file():
+            terrain = {"receipt": terrain_receipt, "hf": hfield, "xml": terrain_xml,
+                       "glb": terrain_xml.with_name("terrain.glb")}
+    base = receipt_path.parent
+    buildings_xml = base / components["buildings_xml"] if components.get("buildings_xml") else None
+    extra_mjcf = [(base / path).resolve() for path in components.get("extra_mjcf", [])]
     layers = {}
     for glb in components.get("glb_geometry_counts", {}):
-        glb = Path(glb)
+        glb = (base / glb).resolve()
         name = glb.parent.name  # components/<layer>/<layer>.glb
         if name in ("terrain", "buildings") or not glb.is_file():
             continue

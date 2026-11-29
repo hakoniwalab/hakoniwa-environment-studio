@@ -1147,7 +1147,7 @@ def export_urban(recipe_id: str, body: object) -> dict:
     if found is None:
         raise StudioError(f"Recipe {recipe_id} not found（保存してから書き出してください）", HTTPStatus.NOT_FOUND)
     try:
-        result = env_urban.export(found[0], _export_dir() / recipe_id)
+        result = env_urban.export(found[0], _export_dir() / recipe_id, keep_absolute_source=False)
     except env_urban.ExportError as exc:
         raise StudioError(f"書き出せません: {exc}") from exc
     except (OSError, subprocess.CalledProcessError) as exc:

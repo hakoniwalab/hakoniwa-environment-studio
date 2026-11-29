@@ -20,6 +20,10 @@ Studio の Recipe workspace の `urban/<Recipe ID>/`（`$HAKONIWA_WORK_DIR/recip
 | `build/components/terrain/` | 地形の格子（`terrain.hf`）、`terrain.xml`、`terrain-receipt.json` |
 | `viewer/` | `city-world.glb` の写しと、当たり判定の表示用 GLB（`tools/env_colliders.py`）とそのレシート |
 
+- 出力ファイルの参照は、それぞれのレシートがあるディレクトリを基準とする相対パスで、区切りは `/` です。
+  Recipe の参照は、絶対パスで直接指定された場合はそのまま記録します。
+  相対パスで指定された場合と画面から Recipe ID で指定された場合は、各 JSON の位置を基準に記録します。
+
 - **座標系**：Recipe は名前付き ENU（`x_m` = 東、`y_m` = 北、`size_m.east/north`、yaw は東から反時計回り）です。MJCF は箱庭 world の NWU（x = 北、y = 西、z = 上）で、`tools/env_generate.py` が一度だけ `(e,n,u) → (n,-e,u)`、姿勢を `Rz(-90°) · R_recipe` に変換します。Urban 書き出しは追加回転しません。GLB は glTF の Y-up（x = 東、y = 上、z = -北）のままです。
 - **MJCF**：Studio が生成する NWU の世界をそのまま使います。
   - 地面は最上位の hfield です。envsim の地形は envsim の格子ファイルそのまま、丘は Studio の格子、平らな地面は 2×2 の平らな格子（urban の平らな World と同じ）です。
