@@ -2,6 +2,8 @@
 # Foundation Python by `python tools/recipe.py configure --recipe
 # ../hakoniwa-environment-studio/recipes/business-pack/environment-studio.yaml`.
 PyYAML>=6.0,<7
+# JSON Schema 2020-12 validation of Recipes, road ribbons, and roads supplements.
+jsonschema>=4.26,<5
 # MuJoCo validation and the collider GLB; the same version as the Urban Recipes,
 # which share this Foundation Python. 3.16.0 since 2026-10-15 (3.13.0 stalled cars on
 # finely cut road surfaces and built large worlds 20-50x slower). Drone Core does not

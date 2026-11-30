@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hakoniwalab.github.io/hakoniwa-environment-studio/schemas/road-ribbon.schema.json",
+  "title": "Hakoniwa Road Ribbon v1 and v2",
+  "description": "A road surface sampled as ordered cross-sections in an object's local frame. x and y are horizontal axes before the Recipe pose is applied, z is up, distances are metres, and the Recipe places the object in its centre-origin ENU frame.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "sections"],
+  "properties": {
+    "schema": {
+      "description": "Road-ribbon contract identifier; v2 adds paired lane points and per-section height metadata.",
+      "enum": ["hakoniwa.road-ribbon/v1", "hakoniwa.road-ribbon/v2"]
+    },
+    "sections": {
+      "description": "Cross-sections ordered by strictly increasing longitudinal distance; semantic validation also requires equal boundary counts.",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 20000
+    },
+    "markings": {
+      "description": "Road-boundary markings. The legacy form is one none/solid/dashed string per boundary; the current form is a list of marking segments.",
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {"type": "string", "enum": ["none", "solid", "dashed"]},
+          {"$ref": "#/$defs/marking"}
+        ]
+      }
+    },
+    "raised_markings": {
+      "description": "Raised marking or kerb-like strips with collision, expressed in the same local metre frame as sections.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/raised_marking"}
+    },
+    "lanes": {
+      "description": "Lane spans between boundary indices. For v2 semantic validation requires one ordered left/right point pair per lane.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/lane"}
+    },
+    "road_id": {
+      "description": "Source road identifier retained as text for traceability; it is not used to build geometry.",
+      "type": "string"
+    },
+    "direction": {
+      "description": "Source travel-direction label retained for traceability; it is not used to build geometry.",
+      "type": "string"
+    },
+    "speed_limit_kmh": {
+      "description": "Source road-level speed limit in kilometres per hour; it is not used to build geometry.",
+      "type": "number",
+      "minimum": 0
+    },
+    "lane_numbering": {
+      "description": "Source convention describing how lane entries are ordered; it is not used to build geometry.",
+      "type": "string"
+    },
+    "lane_kinds": {
+      "description": "Source summary of lane kinds retained as text; the structured lanes array controls geometry.",
+      "type": "string"
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"schema": {"const": "hakoniwa.road-ribbon/v1"}}, "required": ["schema"]},
+      "then": {"properties": {"sections": {"items": {"$ref": "#/$defs/section_v1"}}}}
+    },
+    {
+      "if": {"properties": {"schema": {"const": "hakoniwa.road-ribbon/v2"}}, "required": ["schema"]},
+      "then": {"properties": {"sections": {"items": {"$ref": "#/$defs/section_v2"}}}}
+    }
+  ],
+  "$defs": {
+    "point": {
+      "description": "A local [x, y, z] point in metres, with z up.",
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {"type": "number"}
+    },
+    "section_v1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["s_m", "points_m"],
+      "properties": {
+        "s_m": {"description": "Strictly increasing longitudinal distance along the ribbon in metres.", "type": "number"},
+        "points_m": {
+          "description": "Ordered left-to-right boundary points in local metres; v1 permits 2 through 32 points.",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 32,
+          "items": {"$ref": "#/$defs/point"}
+        },
+        "collider": {"description": "When present, must be false: this section cuts drawing only while collision spans across it.", "const": false}
+      }
+    },
+    "section_v2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["s_m", "points_m"],
+      "properties": {
+        "s_m": {"description": "Strictly increasing longitudinal distance along the ribbon in metres.", "type": "number"},
+        "points_m": {
+          "description": "Ordered left/right point pairs for lanes in local metres; v2 permits 2 through 64 points.",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 64,
+          "items": {"$ref": "#/$defs/point"}
+        },
+        "collider": {"description": "When present, must be false: this section cuts drawing only while collision spans across it.", "const": false},
+        "zero_width_lanes": {
+          "description": "Integer lane IDs whose left and right points collapse at this section.",
+          "type": "array",
+          "items": {"type": "integer"},
+          "uniqueItems": true
+        },
+        "height_axis": {
+          "description": "Unit vector in the local frame along which road thickness is measured; defaults to [0, 0, 1].",
+          "$ref": "#/$defs/point"
+        }
+      }
+    },
+    "marking": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["boundary", "start_s_m", "end_s_m", "color", "lines"],
+      "properties": {
+        "boundary": {"description": "Zero-based boundary-point index followed by the marking.", "type": "integer", "minimum": 0},
+        "start_s_m": {"description": "Start longitudinal distance in metres.", "type": "number"},
+        "end_s_m": {"description": "End longitudinal distance in metres.", "type": "number"},
+        "color": {"description": "Standardized marking colour name.", "enum": ["standard", "white", "yellow", "blue", "green", "red", "orange"]},
+        "lines": {"description": "One or more offset line patterns; an empty list intentionally draws no line.", "type": "array", "items": {"$ref": "#/$defs/marking_line"}}
+      }
+    },
+    "marking_line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pattern", "t_offset_m", "width_m", "length_m", "space_m", "s_offset_m"],
+      "properties": {
+        "pattern": {"description": "Solid or dashed longitudinal line pattern.", "enum": ["solid", "dashed"]},
+        "t_offset_m": {"description": "Signed transverse offset from the boundary in metres.", "type": "number"},
+        "width_m": {"description": "Positive line width in metres.", "type": "number", "exclusiveMinimum": 0},
+        "length_m": {"description": "Non-negative painted dash length in metres.", "type": "number", "minimum": 0},
+        "space_m": {"description": "Non-negative gap after a dash in metres.", "type": "number", "minimum": 0},
+        "s_offset_m": {"description": "Longitudinal phase offset from start_s_m in metres.", "type": "number"}
+      }
+    },
+    "raised_marking": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["color", "height_m", "sections"],
+      "properties": {
+        "color": {"description": "Standardized raised-marking colour name.", "enum": ["standard", "white", "yellow", "blue", "green", "red", "orange"]},
+        "height_m": {"description": "Positive raised height above its base points, in metres.", "type": "number", "exclusiveMinimum": 0},
+        "sections": {
+          "description": "Two or more ordered [left, right] base-point pairs in the ribbon local frame.",
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "array",
+            "minItems": 2,
+            "maxItems": 2,
+            "items": {"$ref": "#/$defs/point"}
+          }
+        }
+      }
+    },
+    "lane": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "left_boundary", "right_boundary"],
+      "properties": {
+        "id": {"description": "Integer lane identifier, also used by zero_width_lanes.", "type": "integer"},
+        "kind": {"description": "Lane surface/use classification used for its appearance.", "enum": ["driving", "entry", "exit", "onRamp", "offRamp", "connectingRamp", "shoulder", "border", "restricted", "stop", "sidewalk", "biking", "parking", "median", "none"]},
+        "left_boundary": {"description": "Zero-based left boundary-point index.", "type": "integer", "minimum": 0},
+        "right_boundary": {"description": "Zero-based right boundary-point index; semantic validation requires it to exceed left_boundary and remain in range.", "type": "integer", "minimum": 1},
+        "speed_limit_kmh": {"description": "Optional source speed limit in kilometres per hour; retained for lane metadata but not used to build geometry.", "type": "number", "minimum": 0}
+      }
+    }
+  }
+}

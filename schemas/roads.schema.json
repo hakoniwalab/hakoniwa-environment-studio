@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hakoniwalab.github.io/hakoniwa-environment-studio/schemas/roads.schema.json",
+  "title": "Environment Recipe road-composition sidecar",
+  "description": "The <recipe>.roads.json supplement used to carry an independently projected OpenDRIVE road layer into a centre-origin ENU environment. Fields not read by Environment Studio are allowed and preserved by their owner.",
+  "type": "object",
+  "required": ["geo", "opendrive_import"],
+  "properties": {
+    "geo": {
+      "description": "Geographic metadata for the road source.",
+      "type": "object",
+      "properties": {
+        "provider": {"description": "Source provider name; OpenDRIVE enables road_projection export.", "type": "string"},
+        "projection": {"description": "PROJ definition in source horizontal metres, interpreted about the environment origin.", "type": "string"}
+      },
+      "additionalProperties": true
+    },
+    "opendrive_import": {
+      "description": "Metadata from placing the independently projected OpenDRIVE source into the environment.",
+      "type": "object",
+      "required": ["source_to_environment"],
+      "properties": {
+        "source_to_environment": {
+          "description": "Rigid placement from projected source coordinates to the Recipe's centre-origin ENU frame.",
+          "$ref": "#/$defs/source_to_environment"
+        }
+      },
+      "additionalProperties": true
+    }
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "source_to_environment": {
+      "type": "object",
+      "properties": {
+        "east_m": {"description": "East translation into the environment ENU frame, in metres.", "type": "number"},
+        "north_m": {"description": "North translation into the environment ENU frame, in metres.", "type": "number"},
+        "up_m": {"description": "Up translation into the environment ENU frame, in metres.", "type": "number"},
+        "yaw_deg": {"description": "Rotation in degrees counter-clockwise from east about ENU up.", "type": "number"}
+      },
+      "additionalProperties": true
+    }
+  }
+}

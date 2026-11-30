@@ -126,6 +126,9 @@ runtime_dependencies:
       - name: PyYAML
         version: ">=6.0,<7"
         purpose: Read and write Types, Catalogs, and Environment Recipes.
+      - name: jsonschema
+        version: ">=4.26,<5"
+        purpose: Check the JSON Schema 2020-12 contract files (schemas/) in the tests.
       - name: mujoco
         version: 3.16.0
         purpose: Validate Recipes physically and compile the MJCF behind the collider GLB; the same version as the Urban Recipes.
