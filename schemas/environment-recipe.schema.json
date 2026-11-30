@@ -1,0 +1,248 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hakoniwalab.github.io/hakoniwa-environment-studio/schemas/environment-recipe.schema.json",
+  "title": "Hakoniwa Environment Recipe v1",
+  "description": "An editable environment in metres and degrees. Coordinates use a named ENU frame whose origin is the environment centre: x is east, y is north, and z is up.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "catalog", "size_m", "terrain"],
+  "properties": {
+    "schema": {
+      "description": "Contract identifier for this Recipe.",
+      "const": "hakoniwa.environment-recipe/v1"
+    },
+    "name": {
+      "description": "Human-readable environment name.",
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "description": "Human-readable explanation of the environment.",
+      "type": "string"
+    },
+    "catalog": {
+      "description": "Catalog ID or path, resolved relative to the Recipe file when it is a path.",
+      "type": "string",
+      "minLength": 1
+    },
+    "size_m": {
+      "description": "Full environment size about the centre origin, in metres along ENU east and north.",
+      "$ref": "#/$defs/size"
+    },
+    "terrain": {
+      "description": "The one terrain item used by the environment.",
+      "$ref": "#/$defs/terrain"
+    },
+    "objects": {
+      "description": "Objects placed in the environment ENU frame.",
+      "type": "array",
+      "items": {"$ref": "#/$defs/object"}
+    },
+    "geo": {
+      "description": "Geographic provenance retained from a map or City World import; it does not change geometry.",
+      "$ref": "#/$defs/geo"
+    }
+  },
+  "$defs": {
+    "finite_m": {
+      "description": "A distance or coordinate in metres, limited to the Environment Studio range.",
+      "type": "number",
+      "minimum": -10000,
+      "maximum": 10000
+    },
+    "identifier": {
+      "description": "A stable lower-case identifier of at most 64 characters.",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+    },
+    "size": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["east", "north"],
+      "properties": {
+        "east": {
+          "description": "Full east-west extent in metres; the environment covers plus or minus half this value from its centre.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 10000
+        },
+        "north": {
+          "description": "Full north-south extent in metres; the environment covers plus or minus half this value from its centre.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 10000
+        }
+      }
+    },
+    "terrain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item"],
+      "properties": {
+        "item": {
+          "description": "ID of a terrain item in the selected Catalog.",
+          "$ref": "#/$defs/identifier"
+        },
+        "params": {
+          "description": "Placement-level terrain parameter values; their detailed contract belongs to the referenced Type.",
+          "type": "object"
+        },
+        "below_roads_m": {
+          "description": "For flat terrain, positive vertical clearance in metres below the lowest road collider.",
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 10000
+        }
+      }
+    },
+    "object": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "item", "pose"],
+      "properties": {
+        "id": {
+          "description": "Unique object identifier within this Recipe.",
+          "$ref": "#/$defs/identifier"
+        },
+        "item": {
+          "description": "ID of a non-terrain item in the selected Catalog.",
+          "$ref": "#/$defs/identifier"
+        },
+        "pose": {
+          "description": "Object base pose in the environment ENU frame.",
+          "$ref": "#/$defs/pose"
+        },
+        "params": {
+          "description": "Placement-level parameter values; their detailed contract belongs to the referenced Type.",
+          "type": "object"
+        },
+        "source": {
+          "description": "Provenance of the map feature from which this object was made.",
+          "$ref": "#/$defs/source"
+        },
+        "anchor": {
+          "description": "Pose and terrain for which imported visual or collision assets were originally built.",
+          "$ref": "#/$defs/anchor"
+        }
+      }
+    },
+    "pose": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x_m", "y_m"],
+      "properties": {
+        "x_m": {
+          "description": "Object-base east coordinate from the environment centre, in metres.",
+          "$ref": "#/$defs/finite_m"
+        },
+        "y_m": {
+          "description": "Object-base north coordinate from the environment centre, in metres.",
+          "$ref": "#/$defs/finite_m"
+        },
+        "z_m": {
+          "description": "Explicit object-base up coordinate from the environment datum, in metres; when omitted the terrain and Type determine it.",
+          "$ref": "#/$defs/finite_m"
+        },
+        "yaw_deg": {
+          "description": "Rotation in degrees counter-clockwise from east about ENU up; defaults to zero.",
+          "type": "number"
+        },
+        "roll_deg": {
+          "description": "Rotation in degrees about the object's local x axis at its base, applied before yaw.",
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        },
+        "pitch_deg": {
+          "description": "Rotation in degrees about the object's local y axis at its base, applied before yaw.",
+          "type": "number",
+          "minimum": -90,
+          "maximum": 90
+        }
+      }
+    },
+    "anchor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x_m", "y_m", "z_m"],
+      "properties": {
+        "x_m": {
+          "description": "Original asset-base east coordinate in metres.",
+          "$ref": "#/$defs/finite_m"
+        },
+        "y_m": {
+          "description": "Original asset-base north coordinate in metres.",
+          "$ref": "#/$defs/finite_m"
+        },
+        "z_m": {
+          "description": "Original asset-frame up coordinate in metres.",
+          "$ref": "#/$defs/finite_m"
+        },
+        "yaw_deg": {
+          "description": "Original asset yaw in degrees counter-clockwise from east; defaults to zero.",
+          "type": "number"
+        },
+        "terrain": {
+          "description": "Lower-case SHA-256 of the terrain hfield to which the original asset height belongs.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {"description": "Name of the source data provider.", "$ref": "#/$defs/source_scalar"},
+        "kind": {"description": "Provider-specific feature kind, such as way, relation, or feature.", "$ref": "#/$defs/source_scalar"},
+        "id": {"description": "Provider-specific feature identifier.", "$ref": "#/$defs/source_scalar"},
+        "tags": {
+          "description": "Provider tags with text keys and scalar text, number, or boolean values.",
+          "type": "object",
+          "additionalProperties": {"type": ["string", "number", "boolean"]}
+        },
+        "note": {"description": "Source note retained from the importer.", "$ref": "#/$defs/source_scalar"},
+        "attribution": {"description": "Required source attribution text.", "$ref": "#/$defs/source_scalar"},
+        "license": {"description": "Source-data licence name or identifier.", "$ref": "#/$defs/source_scalar"}
+      }
+    },
+    "source_scalar": {
+      "description": "Source text or a whole-number source identifier.",
+      "type": ["string", "integer"]
+    },
+    "geo": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": {"description": "Name of the geographic data provider.", "type": "string"},
+        "origin": {"description": "Geodetic position of the environment-centre ENU origin.", "$ref": "#/$defs/origin"},
+        "bbox_deg": {"description": "Source-data bounding box in geodetic degrees.", "$ref": "#/$defs/bbox"},
+        "projection": {"description": "Projection definition or named local-ENU convention used by the source.", "type": "string"},
+        "attribution": {"description": "Required geographic source attribution text.", "type": "string"},
+        "license": {"description": "Geographic source-data licence name or identifier.", "type": "string"},
+        "data_timestamp": {"description": "Provider timestamp retained as text without imposing a date syntax.", "type": "string"},
+        "query": {"description": "Provider query retained as an opaque string; its internal syntax is outside this contract.", "type": "string"}
+      }
+    },
+    "origin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lat_deg", "lon_deg"],
+      "properties": {
+        "lat_deg": {"description": "Latitude of the centre origin in degrees.", "type": "number", "minimum": -90, "maximum": 90},
+        "lon_deg": {"description": "Longitude of the centre origin in degrees.", "type": "number", "minimum": -180, "maximum": 180}
+      }
+    },
+    "bbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["south", "west", "north", "east"],
+      "properties": {
+        "south": {"description": "Southern latitude bound in degrees.", "type": "number"},
+        "west": {"description": "Western longitude bound in degrees.", "type": "number"},
+        "north": {"description": "Northern latitude bound in degrees.", "type": "number"},
+        "east": {"description": "Eastern longitude bound in degrees.", "type": "number"}
+      }
+    }
+  }
+}

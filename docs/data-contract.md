@@ -8,6 +8,8 @@ Environment Studio の入力はすべて YAML（JSON でも可）の 3 層です
 | Catalog | `hakoniwa.environment-catalog/v1` | `catalogs/<id>/catalog.yaml` | 品目＝Type とパラメータの値 |
 | Recipe | `hakoniwa.environment-recipe/v1` | `recipes/*.yaml` | 1 つの環境：大きさ、地形、物体の配置 |
 
+Recipe の機械可読な正本は [environment-recipe.schema.json](../schemas/environment-recipe.schema.json)（JSON Schema 2020-12）です。Recipe を出す側（変換の道具など）は、渡す前にこのスキーマで確かめます。Environment Studio の読み込みは、いまのコードの検査（構造・型、Catalog／Type の参照、パラメータ範囲、組み合わせ、形状）のままで、スキーマでの検査は行いません。道路断面と道路合成の補足にも、それぞれ [road-ribbon.schema.json](../schemas/road-ribbon.schema.json) と [roads.schema.json](../schemas/roads.schema.json) があります。
+
 設計の出どころは Booth Studio（`hakoniwa-booth-studio/docs/design-part-types.md`）です。違いは、単位（m）、原点（中心）、形状の傾き、くさび形、地形、そして診断（全部の問題を機械可読で返す）です。
 
 ## 1. 座標と単位
@@ -161,6 +163,8 @@ Studio の画面で開く Recipe は、Catalog をパスの代わりに Studio �
 catalog: starter        # catalogs/starter/catalog.yaml
 ```
 
+`pose` は環境中心を原点とする ENU の `x_m`（東）・`y_m`（北）を必須とし、`z_m`（上）、`yaw_deg`（東から反時計回り）、`roll_deg`（物体ローカル x 軸）、`pitch_deg`（物体ローカル y 軸）を書けます。`z_m` を省くと地形と Type の surface 規則から決めます。`roll_deg` と `pitch_deg` は -90〜90 度です。`params` の中身は参照する Type の `placement` パラメータが正本であり、Recipe の JSON Schema では object として扱います。
+
 ### 6.1 Workspace からの取り込み
 
 環境の提供側は、Business Pack Workspace に並ぶ自分のリポジトリの `environments/` 以下（最大4階層）へ通常の Environment Recipe を置くだけです。manifest は不要です。Studio はこれらを通常の環境一覧へ自動追加しません。利用者が「取り込む」を開いたときだけ候補を探し、リポジトリと Recipe を選びます。
@@ -185,7 +189,22 @@ hakoniwa-envsim の City World から取り込んだ物体は、envsim が作っ
   - 別の地形（平らな地面など）では、資産の座標系は物体の下の地面に立ちます。
 - `collision` を持つ物体は、生成する MuJoCo の世界では外形の代わりにその当たり判定を使います。配置と Studio の検証（重なり・はみ出し）は外形で行います。
 
-`pose` は `x_m`・`y_m`・`yaw_deg` だけです。高さは地形から決まり（4 章）、`elevated` の物体は `params.z_m` で持ち上げます。`params` は型が `placement` とした値だけ書けます。
+高さを明示しない物体は地形から高さが決まり（4 章）、`elevated` の物体は Type が定めた `params.z_m` で持ち上げます。`params` は型が `placement` とした値だけ書けます。
+
+### 6.2 道路断面（Road Ribbon）
+
+`road_ribbon` 型の `params.ribbon_file` は [road-ribbon.schema.json](../schemas/road-ribbon.schema.json) に従う JSON です。点 `[x, y, z]` は道路物体のローカル座標（m、z 上向き）で、Recipe の `pose` によって環境の ENU へ置きます。
+
+- v1（`hakoniwa.road-ribbon/v1`）：各 `sections[]` は `s_m` と 2〜32 個の `points_m` を持ちます。
+- v2（`hakoniwa.road-ribbon/v2`）：点は車線ごとの左・右の組で、2〜64 個です。`height_axis` は厚さを測る単位ベクトル（既定 `[0, 0, 1]`）、`zero_width_lanes` はその断面で幅 0 になる車線 ID です。
+- 断面は 2〜20,000 個で、`s_m` は単調増加し、全断面の点数は同じです。`collider: false` の中間断面は描画を切りますが、衝突形状はその断面をまたぎます。
+- `markings` は旧形式（境界ごとの `none` / `solid` / `dashed`）と、現在の区間・色・線パターン形式を受け付けます。`raised_markings` は高さと左右点の断面列を持つ立体標示、`lanes` は ID・種別・左右境界を持つ車線です。
+
+点数の一致、`s_m` の順序、v2 の車線と左右点の対応、単位ベクトル、車線参照など、JSON Schema だけで表しにくい決まりは、読み込み時のコードの検査で確認します。
+
+### 6.3 道路合成の補足（`<recipe>.roads.json`）
+
+Recipe と同じ名前の `.roads.json`（規約は [roads.schema.json](../schemas/roads.schema.json)）があると、Urban 書き出しは `geo.provider`、`geo.projection`、`opendrive_import.source_to_environment` を読みます。`source_to_environment` は道路の投影座標から環境中心原点の ENU への `east_m`・`north_m`・`up_m`（m）と `yaw_deg`（東から反時計回り）です。ほかの道具が所有する欄はこの補足に置けるよう、読まない欄を許します。
 
 ## 7. 診断（Diagnostics）
 
