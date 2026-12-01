@@ -98,6 +98,32 @@ class ValidateTest(unittest.TestCase):
             codes = {(item.path, item.code) for item in env_validate.check(world)}
             self.assertIn(("objects[0]", "below_terrain"), codes)
 
+    def test_a_ribbon_column_counts_only_ground_above_its_top(self):
+        # A 2 cm slab column, top at z = 1.00 m over (0..1, 0..1)
+        top = ((0, 0, 1.0), (1, 0, 1.0), (1, 1, 1.0), (0, 1, 1.0))
+        bottom = tuple((x, y, z - 0.02) for x, y, z in top)
+        faces = ((0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0))
+        column = env_types.Solid(name="lane", primitive="convex", width_m=1, depth_m=1, height_m=0.02,
+                                 vertices=top + bottom, faces=faces)
+        self.assertAlmostEqual(env_validate.solid_top_at(column, 0.5, 0.5), 1.0)
+        # ground 1 cm into the slab, 1 cm under the top: contact midway, depth 0.01
+        self.assertAlmostEqual(env_validate.ribbon_ground_rise(column, (0.5, 0.5, 0.985), 0.01), -0.01)
+        # ground 2 cm over the top
+        self.assertAlmostEqual(env_validate.ribbon_ground_rise(column, (0.5, 0.5, 1.0), 0.04), 0.02)
+
+    def test_a_sloped_column_top_follows_its_face(self):
+        top = ((0, 0, 1.0), (1, 0, 1.1), (1, 1, 1.1), (0, 1, 1.0))
+        bottom = tuple((x, y, z - 0.02) for x, y, z in top)
+        faces = ((0, 1, 2, 3), (7, 6, 5, 4), (0, 4, 5, 1), (1, 5, 6, 2), (2, 6, 7, 3), (3, 7, 4, 0))
+        column = env_types.Solid(name="lane", primitive="convex", width_m=1, depth_m=1, height_m=0.12,
+                                 vertices=top + bottom, faces=faces)
+        self.assertAlmostEqual(env_validate.solid_top_at(column, 0.25, 0.5), 1.025)
+        # just over the rim: the nearest top face's plane
+        self.assertAlmostEqual(env_validate.solid_top_at(column, 1.01, 0.5), 1.101)
+        # far beyond the top's outline: no top, so the plain penetration depth applies
+        self.assertIsNone(env_validate.solid_top_at(column, 1.6, 0.5))
+        self.assertIsNone(env_validate.ribbon_ground_rise(column, (1.6, 0.5, 1.0), 0.01))
+
     def test_a_world_mujoco_cannot_load(self):
         with mock.patch("env_generate.environment_mjcf", return_value="<mujoco><worldbody><geom type='nope'/></worldbody></mujoco>"):
             (problem,) = [item.as_json() for item in env_validate.check(recipe(box("a", 0, 0)))]
