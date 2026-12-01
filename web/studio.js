@@ -21,6 +21,9 @@ const NUDGE_FAR = 10; // Shift + arrow moves ten grid steps
 const ITEM_DRAG = "application/x-hakoniwa-item"; // a Catalog part dragged from the list
 const NUDGE_FINE_M = 0.01; // Alt + arrow
 const HISTORY_LIMIT = 200; // undo steps kept
+const SPLIT_STORAGE_KEY = "hakoniwa-environment-studio.split-ratio";
+const DEFAULT_SPLIT_RATIO = 0.6;
+const MIN_VIEW_HEIGHT_PX = 120;
 // Copied objects go to the system clipboard as JSON text with this format tag
 // (the browser's own copy / cut / paste events, so the Edit menu works too).
 const CLIPBOARD_FORMAT = "hakoniwa-environment-objects/v1";
@@ -147,7 +150,7 @@ function render({ live = false } = {}) {
     area: area(), parts: views, selected: state.selection, terrain: state.terrain.image,
     problems: { outside: problems.outside, overlapping: problems.overlapping },
   });
-  renderProblems($("#problems"), problems, Boolean(checked), recipe().objects.length > 0);
+  renderProblems($("#problems"), problems, Boolean(checked), recipe().objects.length > 0, select);
   if (!dragging) scheduleValidation(layout);
   refreshTerrain();
   // While a slider is held, rebuilding the panels would drop it.
@@ -261,6 +264,68 @@ function viewMode() {
   return $("#view-mode [aria-pressed='true']").dataset.mode;
 }
 
+function savedSplitRatio() {
+  try {
+    const ratio = Number(localStorage.getItem(SPLIT_STORAGE_KEY));
+    return Number.isFinite(ratio) && ratio > 0 && ratio < 1 ? ratio : DEFAULT_SPLIT_RATIO;
+  } catch {
+    return DEFAULT_SPLIT_RATIO;
+  }
+}
+
+let splitRatio = savedSplitRatio();
+
+function applySplitRatio(ratio) {
+  const views = $("#views");
+  const splitter = $("#view-splitter");
+  const available = Math.max(1, views.clientHeight - splitter.offsetHeight);
+  const minimum = Math.min(MIN_VIEW_HEIGHT_PX / available, 0.5);
+  splitRatio = Math.min(1 - minimum, Math.max(minimum, ratio));
+  views.style.setProperty("--split-top", `${splitRatio}fr`);
+  views.style.setProperty("--split-bottom", `${1 - splitRatio}fr`);
+  splitter.setAttribute("aria-valuenow", String(Math.round(splitRatio * 100)));
+  state.view3d?.resize();
+}
+
+function saveSplitRatio() {
+  try { localStorage.setItem(SPLIT_STORAGE_KEY, String(splitRatio)); } catch { /* storage may be unavailable */ }
+}
+
+function setupViewSplitter() {
+  const views = $("#views");
+  const splitter = $("#view-splitter");
+  const move = (event) => {
+    if (!splitter.hasPointerCapture(event.pointerId)) return;
+    const rect = views.getBoundingClientRect();
+    const available = rect.height - splitter.offsetHeight;
+    applySplitRatio((event.clientY - rect.top - splitter.offsetHeight / 2) / available);
+  };
+  const finish = (event) => {
+    if (!splitter.hasPointerCapture(event.pointerId)) return;
+    splitter.releasePointerCapture(event.pointerId);
+    splitter.classList.remove("dragging");
+    saveSplitRatio();
+    state.view3d?.resize();
+  };
+  splitter.addEventListener("pointerdown", (event) => {
+    if (viewMode() !== "split") return;
+    splitter.setPointerCapture(event.pointerId);
+    splitter.classList.add("dragging");
+    move(event);
+  });
+  splitter.addEventListener("pointermove", move);
+  splitter.addEventListener("pointerup", finish);
+  splitter.addEventListener("pointercancel", finish);
+  splitter.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    event.preventDefault();
+    applySplitRatio(splitRatio + (event.key === "ArrowDown" ? 0.02 : -0.02));
+    saveSplitRatio();
+  });
+  applySplitRatio(splitRatio);
+  window.addEventListener("resize", () => applySplitRatio(splitRatio));
+}
+
 function setViewMode(mode) {
   for (const button of document.querySelectorAll("#view-mode button")) {
     button.setAttribute("aria-pressed", String(button.dataset.mode === mode));
@@ -268,6 +333,7 @@ function setViewMode(mode) {
   $("#views").className = `views mode-${mode}`;
   state.view3d?.setActive(mode !== "plan");
   if (mode !== "plan") ensure3d();
+  if (mode === "split") requestAnimationFrame(() => applySplitRatio(splitRatio));
   schedulePreview();
 }
 
@@ -1092,6 +1158,7 @@ async function init() {
     onDragEnd: () => render(), // panels, and the finished move as one undo step
   });
   state.plan.setGrid(Number($("#grid").value));
+  setupViewSplitter();
   // A part dragged from the list is placed where it is dropped on the plan.
   dropTarget($("#plan"), (event) => state.plan.areaAt(event.clientX, event.clientY));
   state.catalogs = await api("GET", "catalogs");
