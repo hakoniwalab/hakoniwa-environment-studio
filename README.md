@@ -196,12 +196,12 @@ Environment Studio を使わなくても、同じ schema に従った Recipe を
 
 ## Quick start
 
-Environment Studio は、[箱庭ビジネスパック](https://github.com/hakoniwalab/hakoniwa-business-pack)の Workspace で使います。Python は Business Pack の Foundation Python（3.12）に一本化し、個別の venv は作りません。依存（hakoniwa-envsim・hakoniwa-urban-mobility と Python パッケージ）は、このリポジトリの Business Pack Recipe [recipes/business-pack/environment-studio.yaml](recipes/business-pack/environment-studio.yaml) に書いてあり、`recipe.py configure` が用意します。
+Environment Studio は、[箱庭ビジネスパック](https://github.com/hakoniwalab/hakoniwa-business-pack)の Workspace で使います。Python は Business Pack の Foundation Python（3.12 以上、推奨 3.14）に一本化し、個別の venv は作りません。依存（hakoniwa-envsim・hakoniwa-urban-mobility と Python パッケージ）は、このリポジトリの Business Pack Recipe [recipes/business-pack/environment-studio.yaml](recipes/business-pack/environment-studio.yaml) に書いてあり、`recipe.py configure` が用意します。
 
 `hakoniwa-business-pack` で Workspace に入ります（プロンプトの先頭に `(hako)` が付きます）：
 
 ```bash
-python3.12 tools/workspace.py enter
+python3 tools/workspace.py enter
 ```
 
 以降は `(hako)` シェルの `hakoniwa-business-pack` で実行します。

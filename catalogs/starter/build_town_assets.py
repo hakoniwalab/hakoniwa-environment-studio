@@ -13,7 +13,7 @@ Positions are written as seen from the front: u to the right, y towards the
 viewer (the part faces +y), z up; the object's x is -u.
 
 Run it in the Business Pack Workspace from this repository:
-    python3.12 ../hakoniwa-business-pack/tools/workspace.py run -- \\
+    python3 ../hakoniwa-business-pack/tools/workspace.py run -- \\
         python catalogs/starter/build_town_assets.py
 The lettering needs Noto Sans CJK JP (SIL Open Font License); set
 HAKONIWA_JP_FONT to its Bold face if it is not in a usual font folder. Only
