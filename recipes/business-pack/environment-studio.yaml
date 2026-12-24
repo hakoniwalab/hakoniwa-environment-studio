@@ -142,7 +142,7 @@ runtime_dependencies:
         version: ">=5,<7"
         purpose: hakoniwa-envsim's CityGML reader.
       - name: mapbox-earcut
-        version: ">=1.0,<2"
+        version: ">=2.1,<3"
         purpose: Triangulation in hakoniwa-envsim's GLB converters.
       - name: trimesh
         version: ">=4.8,<5"
